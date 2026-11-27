@@ -38,7 +38,8 @@ Before writing component code, you must ensure the visual design has been valida
    - If `DESIGN.md` exists, all colors and typography MUST come from its tokens mapped through `tailwind.config.ts`. Do not invent new color values.
    - If no `DESIGN.md` exists, avoid generic browser defaults. Use modern typography scales (e.g., `text-sm`, `text-base`, `text-lg font-semibold`).
    - Do not use harsh absolute colors (e.g., `bg-red-500`). Use harmonious palettes (e.g., slate, zinc, or brand-specific variables if defined in `tailwind.config.ts`).
-   - Always account for Dark Mode using the `dark:` variant (e.g., `bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100`).
+   - Account for Dark Mode using the `dark:` variant (e.g., `bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100`), unless the project has decided against a dark theme.
+   - The palettes and classes named in this section are defaults for a project that has recorded no look. Where the project has one (`DESIGN.md` tokens, or a design decisions file such as the `design-decisions.md` of the `interface-craft` skill), its typeface, palette, themes and focus colour come from there.
 
 ## Phase 2: Component Architecture
 
@@ -65,7 +66,7 @@ A UI is useless if a screen reader cannot parse it or a keyboard cannot navigate
 
 2. **Interactive Elements:**
    - All clickable elements must be actual `<button>` or `<a>` tags. Never attach `onClick` to a `<div>` or `<span>`.
-   - Provide clear `focus:` states in Tailwind for keyboard navigators (e.g., `focus:ring-2 focus:ring-blue-500 outline-none`).
+   - Provide clear `focus:` states in Tailwind for keyboard navigators (e.g., `focus:ring-2 focus:ring-blue-500 outline-none`, with the project's focus token in place of `blue-500` where it has one).
    - If an icon acts as a button, it MUST have `aria-label="Description"`.
 
 3. **Feedback & Loading States:**

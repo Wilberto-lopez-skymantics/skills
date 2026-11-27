@@ -258,7 +258,9 @@ go or picked up later: `status` says where it stands.
 This skill works alone. It also feeds two others, where they are installed, in the forms they
 already read: `interface-craft` reads the Style section of the project's decisions file, and
 `landing-page-craft` reads the Brand section of a page brief. `VD render` writes both from the one
-record, so a product and its landing page share a look without either skill knowing about this one.
+record, so a product and its landing page share a look without either skill needing this one.
+`interface-craft` names this skill only as the way to choose a look where a product has none
+recorded.
 A review tool that hands those files to its reviewers, such as `ux-quality-score`, then holds every
 screen and page to the chosen look. None of them needs this skill, and it needs none of them.
 

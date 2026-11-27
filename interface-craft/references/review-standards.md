@@ -9,6 +9,11 @@ Every test is drawn from the vendored sources (`ownership.md` says which file ow
 The numbers here are thresholds a person experiences or a standard states: contrast ratios, sizes
 in CSS pixels, durations in milliseconds, line length in characters.
 
+The reviewers of `ux-quality-score` are handed rubrics of their own. Those carry these criteria
+under the same ids and names, with a shorter list of tests under each. This file is the fuller
+list: a finding from a rubric always has its id here, and a test here that no rubric holds is
+still an outcome the sources ask for, which the worker checks because no reviewer is asked to.
+
 ## How to read a test
 
 - Each criterion has an id (`A1` ... `R8`). The ids are fixed; `routing.md` uses the same ones.
@@ -36,7 +41,8 @@ For each step of the flow, at each screen size:
 | Frame sequences | A series of frames for steps marked as motion steps | I11, I2, A10 |
 
 The project's `design-decisions.md`, when it has one, is given whole. A choice recorded there is
-chosen, not found (see "Not an issue").
+chosen, not found (see "Not an issue"). A decision the file lists as decided and not yet built is
+not held against a screen yet.
 
 What this evidence cannot show: real touch hardware (tap delay, the on-screen keyboard, safe
 areas), a screen reader's speech, and sizes that were not captured. Tests that depend on them are
@@ -391,7 +397,7 @@ marked in the text; report them as not verified unless the evidence happens to s
 ### C1 One name per thing
 
 - One thing has one name on every screen: in the navigation, headings, buttons and messages.
-  `[eyes]`
+  Where the project's decisions file has a Names part, it is the name given there. `[eyes]`
 - A navigation label and the title of the screen it opens use the same words. `[script]`
 - One action has one verb ("Delete" does not become "Remove" two screens later). `[eyes]`
 
@@ -576,10 +582,22 @@ them into harm. Each belongs to one role and one criterion, so it is reported on
 | 20 | Motion the person must wait out before they can act | Interaction | I11 |
 | 21 | Content or a control clipped, overlapped or out of reach at a captured size down to 320 px wide | Responsive design | R1 |
 | 22 | A target smaller than 24 by 24 px without the clear space that excuses it | Responsive design | R3 |
+| 23 | Content a person needs that is clipped or covered by something else, so that it cannot be read | Visual design | V7 |
+| 24 | Two actions of equal weight where one destroys or commits something and the other does not | Visual design | V1 |
+| 25 | A status or a confirmation that says something untrue ("Saved" before it is saved) | Content | C3 |
+| 26 | Consent ticked in advance, or a way to decline that is worded or styled to be missed | Content | C3 |
+| 27 | A cost, a charge or a binding consequence that first appears after the control that commits to it | Content | C4 |
+| 28 | Raw output where the person needs a value or a message: `undefined`, `null`, `NaN`, an error code with no words | Content | C5 |
+| 29 | The page scrolling sideways at a phone size | Responsive design | R1 |
+| 30 | A step that cannot be completed at the smallest size because something it needs is missing there | Responsive design | R2 |
+| 31 | A dialog whose actions cannot be reached at a captured size | Responsive design | R6 |
 
 Rows 1, 3 to 8, 10 to 12, 14, 15, 19 and 21 are the escalation triggers of the `better-interface`
 source. Its "clipped at 320 px or 200% zoom" trigger is split in two (rows 7 and 21) so that each
-row has one owner. The remaining rows are requirements the sources state without exception.
+row has one owner. The other rows up to 22 are requirements the sources state without exception.
+Rows 23 to 31 are failures the `ux-quality-score` rubrics hold at major on sight under criteria
+this file already tests. They are listed so that a worker clears everything a reviewer will hold
+at major.
 
 ## Not an issue
 

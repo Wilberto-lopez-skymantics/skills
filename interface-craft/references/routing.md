@@ -5,14 +5,45 @@ Which source files to open for a task. Find the row, open only the files it name
 
 Paths are relative to `sources/`. In the tables, `J/` stands for `jakub/skills/`, `E/` for
 `emil/skills/`, `O/` for `owl/interaction-design/skills/`, and `OU/` for `owl/ui-design/skills/`.
-The first file in a row is the owner; the ones after it are supporting detail, opened only if the
-first does not settle the task.
+In the tables by kind of issue and by criterion, the first file in a row is the owner; the ones
+after it are supporting detail, opened only if the first does not settle the task. In the table
+by what is being built, a screen holds several topics and a row names the owner of each.
 
 In the jakub folders, `SKILL.md` states every rule of its domain in brief and the files beside it
 hold the detail and the recipes. A row names `SKILL.md` where the rule lives there.
 
 Before any source file, check the project's `design-decisions.md` and its existing tokens and
 components. If the project already has the value, use it and open nothing.
+
+There are three ways in. Something new starts at `building.md`, which gives the order of work and
+sends you to the first table at the right step. A problem to fix starts at the second table. A
+finding from a review starts at the third.
+
+## By what is being built
+
+For step 6 of `building.md`. A row names the owner of each topic the screen holds. Where two of
+them speak to the same point, `ownership.md` says which wins: on a form, `forms.md` settles the
+fields and when they are checked, and `form-design` their order and steps. The last column is
+where the result will be tested (`review-standards.md`): read those tests before building, not
+after.
+
+| The screen is mostly | Open | Tested under |
+|---|---|---|
+| A form: creating, editing, settings | `O/form-design/SKILL.md`, `J/better-accessibility/forms.md` | I5, I6, I8, C4, C6 |
+| A flow of several steps | `O/form-design/SKILL.md`, `O/navigation-patterns/SKILL.md` | I1, I8, I10, C4 |
+| A list or a table of records | `J/better-layout/SKILL.md`, `J/better-typography/SKILL.md` for numbers in columns, `O/search-ux/SKILL.md` for filters. No source owns the table as a pattern: `ownership.md`, "Topics no source owns" | V8, I3, I9, R2, R5 |
+| One record in full | `J/better-layout/SKILL.md`, `J/better-layout/grouping-and-alignment.md` | V1, V2, I9, I10 |
+| An overview of figures and charts | `OU/data-visualization/SKILL.md`, `J/better-layout/SKILL.md` | V1, V8, A6 |
+| Search and its results | `O/search-ux/SKILL.md` | I4, I9 |
+| A first run, or a place that starts empty | `O/onboarding-design/SKILL.md`, `J/better-writing/SKILL.md` | I4, I10 |
+| A dialog, a menu or a sheet | `J/better-accessibility/focus-and-keyboard.md`, `E/animate/RECIPES.md`, `E/mobile-native/SKILL.md` on touch | A9, I8, R6 |
+| The frame every screen sits in: navigation and header | `O/navigation-patterns/SKILL.md`, `J/better-accessibility/semantics-and-aria.md` | I1, A5, R5 |
+| Anything that waits on the network | `O/loading-states/SKILL.md` | I4 |
+| A component used on many screens | `J/state-machine/SKILL.md`, `J/break/scenarios.md`, then the row below for its kind | I12, V6 |
+
+Whatever it is mostly, a screen also has words (`J/better-writing/SKILL.md`), states
+(`J/state-machine/SKILL.md`) and, at touch sizes, targets (`J/better-accessibility/hit-areas.md`).
+For anything else it holds, use the rows below.
 
 ## By kind of issue
 
@@ -42,7 +73,7 @@ components. If the project already has the value, use it and open nothing.
 | Type sizes, weights, line length, line spacing | `J/better-typography/SKILL.md`, `J/better-typography/spacing-and-sizing.md` |
 | Wrapping, truncation, punctuation, numerals in tables | `J/better-typography/SKILL.md`, `J/better-typography/wrapping-and-punctuation.md` |
 | Underlines, text selection, text in fields | `J/better-typography/details-and-accessibility.md` |
-| Fonts: choice, loading, variable fonts | `J/better-typography/choosing-fonts.md`, `J/better-typography/variable-fonts-and-opentype.md` |
+| Fonts: kinds, fallbacks, loading, variable fonts | `J/better-typography/choosing-fonts.md`, `J/better-typography/variable-fonts-and-opentype.md` |
 | Colour: palette, meaning, one accent, dark theme | `J/better-colors/SKILL.md`, `J/better-colors/color-usage.md`, `J/better-colors/palette-structure.md` |
 | Colour tokens: naming, formats, generating a ramp | `J/better-colors/token-naming.md`, `J/better-colors/color-formats.md`, `J/better-colors/palette-generation.md` |
 | Surfaces: radius, borders, shadows, image edges, optical alignment | `J/better-ui/SKILL.md`, `J/better-ui/surfaces.md` |
@@ -63,6 +94,10 @@ components. If the project already has the value, use it and open nothing.
 | Reviewing a change before it is handed back | `J/interface-review/SKILL.md`, `J/better-interface/review-format.md` |
 | Auditing motion across a codebase | `E/improve-animations/AUDIT.md`, `E/review-animations/SKILL.md` |
 | Naming an effect someone describes | `E/animation-vocabulary/SKILL.md` |
+
+No row chooses a product's typeface, palette, accent, corners or density. Those are in the Style
+section of its decisions file, and the rows on fonts and colour say how to set up and use what was
+chosen. Where nothing was chosen: `SKILL.md`, "When no look is recorded".
 
 ## By rubric criterion
 
@@ -96,7 +131,7 @@ For findings that arrive with a criterion id from `ux-quality-score` (rubric ver
 | V6 | Consistent components | `J/better-ui/SKILL.md`, `J/better-ui/icons.md`, `J/better-colors/token-naming.md` |
 | V7 | Finish | `J/better-ui/SKILL.md`, `J/better-ui/surfaces.md`, `J/better-typography/SKILL.md` for text cut short, `E/animation-performance/SKILL.md` for layout shift |
 | V8 | Data at a glance | `OU/data-visualization/SKILL.md`, `J/better-typography/SKILL.md` for numbers in columns |
-| V9 | Character | The project's `design-decisions.md` first. Then `J/better-typography/choosing-fonts.md`, `J/better-colors/palette-structure.md` |
+| V9 | Character | The Style section of the project's `design-decisions.md`: the screen is brought back to it. With no Style section, the product's own tokens and nearest screens, as `SKILL.md`, "When no look is recorded" says. No source file chooses a look; `J/better-typography/choosing-fonts.md` and `J/better-colors/palette-structure.md` are for setting up what was chosen |
 
 ### Interaction
 
@@ -119,7 +154,7 @@ For findings that arrive with a criterion id from `ux-quality-score` (rubric ver
 
 | Id | Criterion | Open |
 |---|---|---|
-| C1 | One name per thing | `J/better-writing/SKILL.md` |
+| C1 | One name per thing | The Names part of the project's `design-decisions.md` first; where it has no row for the thing, one is proposed (`decisions-format.md`, "Names"). `J/better-writing/SKILL.md` |
 | C2 | Plain words | `J/better-writing/SKILL.md` |
 | C3 | Honesty | `J/better-writing/patterns.md` (status wording), `O/onboarding-design/SKILL.md` for sample data |
 | C4 | Before commitment | `J/better-writing/patterns.md` (destructive flows), `O/form-design/SKILL.md` |
@@ -144,6 +179,10 @@ For findings that arrive with a criterion id from `ux-quality-score` (rubric ver
 
 ## When nothing matches
 
-Open `J/better-interface/SKILL.md` for the review method and its ownership notes, pick the
-nearest row above, and say in your hand-back that the routing table had no row for the issue, so
-that one can be added.
+First look at `ownership.md`, "Topics no source owns": the table of records as a pattern, sending
+a file, entering a date, notices and what a person may not do are known to have no owner, and that
+section says what to do for each.
+
+For anything else, open `J/better-interface/SKILL.md` for the review method and its ownership
+notes, pick the nearest row above, and say in your hand-back that the routing table had no row for
+the issue, so that one can be added.

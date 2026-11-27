@@ -25,7 +25,11 @@ use.
 - If the project has stack conventions (in this repository, `frontend-ui-design`: Tailwind only,
   ARIA rules, `specs/DESIGN.md` as the authority), those say **how** the code is written. This
   skill says **what** the result must be. Follow both; where the project's design document
-  settles a value, it is the project's design system in the order below.
+  settles a value, it is the project's design system in the order below. Where a stack convention
+  also names a look (a palette to reach for, a dark variant on everything, a colour for the focus
+  ring), treat that part as a source: it gives way to the project's decisions and tokens, and
+  where it is all a product has, it is a placeholder and not the product's look ("When no look
+  is recorded").
 
 ## Order of authority
 
@@ -38,6 +42,15 @@ When two things disagree, the higher one wins.
 
 A source file never overrides the first three. If the project already has a value, that value is
 the answer, even when a source would choose differently.
+
+Two cases the order does not settle by itself:
+
+- **The project has no look to protect:** no Style section and no tokens. That is not a gap to
+  fill from a source. See "When no look is recorded".
+- **The project freezes its design** (a design document, approved wireframes, an accepted
+  prototype). The frozen set is what is built, and a decision made after the freeze waits for the
+  project's own change procedure (`references/decisions-format.md`, "Where the project freezes
+  its design").
 
 ## Working rules
 
@@ -52,8 +65,17 @@ the answer, even when a source would choose differently.
 **Fix once, at the source.** When a problem comes from a shared token or component, fix the token
 or the component, not each screen that shows it.
 
-**No second value.** Where the project has a value for something, do not introduce another. If
-none fits, propose a decision (below) rather than inventing one in a leaf.
+**No second value.** Where the project has a value for something, do not introduce another. Where
+it has none, there are two cases, and in neither is one invented in a leaf:
+
+- **How a thing is made, a standard or a source settles:** a ratio, a least size, a duration, a
+  missing step of spacing or a corner, how a dialog holds focus. In a product that has a look,
+  take it from the owner of the topic in `references/ownership.md`, add it once as a shared token
+  or component, and list it in the hand-back. It needs no question. (A product with no look at
+  all: "When no look is recorded".)
+- **What the product is to be, its owner settles:** a colour with a new meaning, a name, an
+  arrangement, a thing the product did not do before. Propose it, as the two rules at the end of
+  this list say.
 
 **Say less on the screen.** A screen that explains itself in sentences is a screen whose labels and
 controls do not. Before a line of description, a hint under a field or a paragraph in an empty
@@ -68,19 +90,68 @@ not what this rule is about.
 **Say what you changed and where it shows.** Hand back a list: each change, the file, and the
 screens and states where the difference can be seen, so a reviewer can look there.
 
-**Do not decide for the owner.** If the work needs a choice of taste or scope that the decisions
-file does not hold, propose the entry and ask. Do not write it yourself.
+**Do not decide for the owner.** The owner is whoever answers for the product's look and scope:
+the person who gave you the task, unless the project names someone else. If the work needs a
+choice of taste or scope that the decisions file does not hold, propose the entry and ask. Until
+the owner has said yes it is not a decision: do not write it into the file and do not cite it as
+one. After their yes the entry is written in their name, by them or by you.
+
+**Make the question cheap to answer.** A question the owner cannot answer in a word waits, and so
+does everything behind it. Give the options, the one you recommend and why, and where each shows.
+Do not ask as each question comes up. The work waits on the owner at two points only: before
+starting, for what the task leaves undefined and for the look of a product that has none; and
+before a main screen is built in full, for its arrangement. Everything else is asked at the
+hand-back, gathered. Look first for the one answer that settles many: a rule for capitals, not a
+question for each heading; one name for a thing, not a question for each screen that names it. A
+choice of look or arrangement is shown on the screen, never asked in words alone. What stands
+until the owner answers, where open questions are kept, and what to do when nobody can be asked
+are in `references/decisions-format.md`, "Proposing an entry".
 
 ## How to load
 
-1. Read the project's `design-decisions.md` if it has one, and look at its tokens and shared
-   components.
-2. Find the task in `references/routing.md`: by kind of issue, or by criterion id when the work
-   comes from a review.
-3. Open only the source files that row names. If two of them might disagree, check
+1. Read the project's `design-decisions.md` if it has one, with `design-questions.md` beside it
+   (the choices still waiting on the owner, and what was built meanwhile), and look at its tokens
+   and shared components. If neither records a look, read "When no look is recorded" below before
+   going on.
+2. For something new (a screen, a flow or a component that does not exist yet), follow
+   `references/building.md`. It gives the order of work, with the arrangement of a main screen
+   chosen by its owner before the screen is built in full, and sends you to the routing table at
+   the right step.
+3. For anything else, find the task in `references/routing.md`: by kind of issue, or by criterion
+   id when the work comes from a review.
+4. Open only the source files that row names. If two of them might disagree, check
    `references/ownership.md` for the winner.
-4. Never load the whole of `sources/`. It is large and its files contradict each other where the
+5. Never load the whole of `sources/`. It is large and its files contradict each other where the
    ownership table has not been applied.
+
+## When no look is recorded
+
+The sources can tell a contrast that fails from one that passes. They cannot give a product a
+look of its own: the typefaces and palettes they reach for are their authors' house style, and
+the ones most interfaces already wear. A look taken from them is the common one.
+
+So where the decisions file has no Style section, or there is no file:
+
+- **The product exists.** Its look is what its tokens and shared components already draw. Use
+  them, as the order of authority says. Say in the hand-back that the look is not recorded, and
+  offer to write the Style section from the tokens in use, for the owner to accept.
+- **Nothing exists yet:** a new product, or a first screen with no tokens behind it. Do not take a
+  typeface, a palette, a corner or a density from a source. Tell the owner the look is undecided
+  before styling anything. Where the `visual-direction` skill is installed, it is how a look is
+  chosen with the owner, and it writes the Style section this skill reads. Without it, ask the
+  owner what the look is to be (a brand, examples, a product it must sit beside) and propose the
+  Style section from the answer, as one proposal for one yes: the sections their answer settles,
+  with the others left out and listed as undecided.
+- **The owner says to go on without one** (a trial, something to throw away), **or cannot be
+  asked.** Go on, with the whole look undecided.
+
+Whatever part of the look is undecided when something has to be drawn is drawn plain: the
+platform's own typeface and controls, the plain defaults of the project's stack convention where
+it has one, and from the sources only what a standard fixes. Say in the hand-back which parts
+are placeholders and not a look.
+
+With or without a Style section, the sources still settle what a person can fail at: the ratios,
+the sizes, the order, the states and the words.
 
 ## Before handing work back
 
@@ -88,7 +159,20 @@ Check your own work against `references/review-standards.md`:
 
 - Read the tests for the criteria your change touches, and confirm each on the running screen,
   at each size the product supports, with the keyboard, and with reduced motion on.
-- Go through its "Major on sight" list once for every screen you touched. None may remain.
+- Go through its "Major on sight" list once for every screen you touched. None may remain. One
+  that cannot be put right without changing what the project has frozen goes first in the
+  hand-back, as waiting on a change request (`references/decisions-format.md`, "Where the project
+  freezes its design").
+- Where the project captures its screens with `ux-quality-score`, measure as well as look. Open a
+  run, capture the journeys your change touches and compare with the capture before: `UXQ
+  new-run`, `capture.cjs --unit <journey>` and `UXQ regress --unit <journey>`, as steps 1 to 3 of
+  "A scoring run" in that skill say. No reviewer is started. `regress` lists what the new capture
+  counts worse on each screen: text below its contrast, controls with no name, keyboard stops that
+  show no focus, controls the keyboard never reaches, controls under 24 px, things that cross or
+  run off the page, things that still move under reduced motion. Put right every rise your change
+  caused, or say why it stands, and give what `regress` printed in the hand-back. A screen that
+  is a step of no journey yet cannot be compared this way: say that it was not measured, and name
+  the step that would cover it (adding one to the capture plan is the owner's call in that skill).
 - Read the running text of each screen you touched: every sentence the person could do the step
   without is taken out. Where a capture exists from before your change, the count of running text
   has not grown without a reason you can state.
@@ -104,11 +188,12 @@ do not need `sources/`.
 
 | File | Holds |
 |---|---|
-| `references/routing.md` | Kind of issue, or review criterion, to the source files to open |
-| `references/ownership.md` | Which source owns each topic, and the winner of every value conflict |
+| `references/building.md` | The order of work for something new, and how the arrangement of a main screen is chosen |
+| `references/routing.md` | What is being built, kind of issue, or review criterion, to the source files to open |
+| `references/ownership.md` | Which source owns each topic, the winner of every value conflict, and the topics no source owns |
 | `references/review-standards.md` | Outcomes on the screen for each criterion, the major-on-sight list, what is not an issue |
 | `references/severity.md` | One severity scale, and each source's words mapped onto it |
-| `references/decisions-format.md` | The format and rules of the project's decisions file |
+| `references/decisions-format.md` | The format and rules of the project's decisions file, how an entry is proposed, and what changes where the project freezes its design |
 | `assets/design-decisions.example.md` | A filled-in example to copy |
 
 ## The sources
@@ -133,9 +218,32 @@ need a new row.
 When installing this skill, copy the whole folder, `sources/` included, to wherever your agent
 reads skills from.
 
-## With a review loop
+## Checking the tables
 
-This skill works alone. It also pairs with `ux-quality-score`, when that skill is installed:
-its reviewers' criteria carry the same ids as `references/review-standards.md`, so a finding can
-be routed to its source files through `references/routing.md`, and it can be given the project's
-decisions file through the `decisions` key of its config. Neither skill needs the other.
+The reference files name each other, the source files and the criteria of the review rubrics. A
+test says whether they still hold together (Node 18 or later):
+
+```bash
+node --test scripts/references.test.cjs
+```
+
+It checks that every path the routing and ownership tables name is a file under `sources/`, that
+every criterion id used in this skill is one `references/review-standards.md` defines, and that
+every test there says how it is checked. Where `ux-quality-score` is installed beside this skill
+it also checks that the two agree: the same criteria under the same ids and names, and every
+measurement the standards quote written by its capture. Run it after changing a reference file
+and after moving a source to a newer commit.
+
+## With the other skills
+
+This skill works alone. It also pairs with two others, where they are installed.
+
+- **`ux-quality-score`.** Its reviewers' criteria carry the same ids as
+  `references/review-standards.md`, so a finding can be routed to its source files through
+  `references/routing.md`, and it can be given the project's decisions file through the
+  `decisions` key of its config. Its capture is the measured check before a hand-back, and its
+  layout study is the blind way to choose between arrangements of a screen that exists.
+- **`visual-direction`.** It is where a product's look is chosen with its owner, and it writes the
+  Style section this skill reads.
+
+None of the three needs another.

@@ -29,14 +29,14 @@ Colour contract:
 | Foreground | Background | Used for | Minimum contrast |
 |---|---|---|---|
 | `text-default` | `surface` | Body text, table cells | 4.5:1 |
-| `text-muted` | `surface` | Captions, helper text, placeholders | 4.5:1 |
+| `text-muted` | `surface` and `surface-raised` | Captions, helper text, placeholders | 4.5:1 |
 | `text-default` | `surface-raised` | Text on cards and dialogs | 4.5:1 |
 | `text-on-accent` | `accent` | Label of the primary button | 4.5:1 |
-| `text-danger` | `surface` | Error messages | 4.5:1 |
+| `text-danger` | `surface` and `surface-raised` | Error messages | 4.5:1 |
 | `text-on-danger` | `danger` | Label of a destructive button | 4.5:1 |
-| `border-control` | `surface` | Edges of fields, checkboxes, quiet buttons | 3:1 |
-| `focus-ring` | `surface` and `accent` | Focus indicator | 3:1 |
-| `icon-status-*` | `surface` | Status icons | 3:1 |
+| `border-control` | `surface` and `surface-raised` | Edges of fields, checkboxes, quiet buttons | 3:1 |
+| `focus-ring` | `surface`, `surface-raised` and `accent` | Focus indicator | 3:1 |
+| `icon-status-*` | `surface` and `surface-raised` | Status icons | 3:1 |
 
 ### Spacing
 
@@ -67,9 +67,22 @@ Colour contract:
 
 - Speaks to "you". Plain, short, calm. No exclamation marks.
 - Sentence case for everything: buttons, headings, table headers.
-- The product says "order", "pallet", "bay" and "pick". It does not say "item", "container",
-  "location" or "fulfil".
 - Buttons are a verb and an object: "Print labels", "Close order".
+- What things are called is in Names, below.
+
+## Names
+
+| It is called | Never | What it is |
+|---|---|---|
+| Order | Job, ticket | What one customer asked for, with its lines |
+| Line | Item, row | One product and its quantity on an order |
+| Pallet | Container, unit | What a picker fills and a bay holds |
+| Bay | Location, slot | Where a pallet stands |
+| Pick (to pick, a pick) | Fulfil, collect | Taking a line's quantity from a bay |
+| Close order | Complete, finish, archive | Ending an order; its unpicked lines are cancelled (D-005) |
+| Short | Partial, incomplete | The state of an order with a line that could not be picked in full |
+| Orders | Dashboard, home | The first screen on the desk: every open order |
+| Order (the screen) | Order details, order view | One order in full: its lines and the bay map (D-007) |
 
 ## Decisions
 
@@ -108,9 +121,11 @@ Colour contract:
 ### D-005  Closing an order asks first
 
 - Date: 2026-04-07
-- Decision: "Close order" asks for confirmation, naming the order and the number of unpicked
-  lines that will be cancelled. It does not offer undo.
-- Why: Closing releases stock to other orders at once and cannot be reversed.
+- Decision: Closing an order takes effect at once, with no period in which it can be undone. So
+  "Close order" asks first, naming the order and the number of unpicked lines that will be
+  cancelled.
+- Why: The warehouse wants the stock of a closed order free for other orders straight away. A
+  period of grace would hold it back.
 - Applies to: The order screen, desk and handheld.
 - Supersedes: nothing.
 
@@ -121,3 +136,25 @@ Colour contract:
 - Why: Pickers wear gloves. 48 px led to wrong taps in the first trial.
 - Applies to: Every screen below 600 px wide. Style, Density was updated in the same edit.
 - Supersedes: D-003.
+
+### D-007  On the desk, an order's lines sit beside the bay map
+
+- Date: 2026-06-01
+- Decision: On desk screens the order screen shows the lines as a table on the left and the bay
+  map on the right, and the line under the pointer is marked on the map. On the handheld it is
+  the lines alone, in one column, with the map one press away.
+- Why: Chosen by the owner from three arrangements shown side by side (the lines above the map,
+  the lines beside it, the map first). Supervisors look up where a line stands far more often
+  than they change it.
+- Applies to: The order screen. A later screen of one record that has a map follows it.
+- Supersedes: nothing.
+
+### D-008  The product's names are those in Names
+
+- Date: 2026-06-15
+- Decision: Every screen and message calls a thing by the name its row in Names gives, and by
+  none of the names in that row's "Never" column.
+- Why: The screens had three words for a pallet and two for closing an order. The table was
+  drafted from the text of every screen and settled in one sitting.
+- Applies to: The whole product. A new thing is proposed as a row when it is first named.
+- Supersedes: nothing.
