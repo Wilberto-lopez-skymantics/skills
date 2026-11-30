@@ -63,10 +63,12 @@ recorded"). The arrangement does not wait for the look.
 
 ### Which screens get a choice
 
-- **A main screen:** one the product is for, where its person does what they opened it to do and
-  spends most of their time. A product has few: often one, seldom more than three. Say which
-  screens you take to be main when you begin; the owner can add one or strike one. The owner
-  chooses a main screen's arrangement from candidates, before it is built in full.
+- **A main screen:** one the product is for, for one kind of person who uses it: where that
+  person does what they opened it to do and spends most of their time. Each kind of person has
+  few, often one, so a product has about as many main screens as it has kinds of person. Say
+  which screens you take to be main, and for whom, when you begin; the owner can add one or
+  strike one. The owner chooses a main screen's arrangement from candidates, before it is built
+  in full.
 - **Any screen the owner asks to see options for.**
 - **Every other screen** (one more list like the product's lists, a settings page, a dialog that
   asks one thing) follows the arrangement the product already uses for that kind of screen.

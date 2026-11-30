@@ -72,7 +72,7 @@ Colour contract:
 
 ## Names
 
-| It is called | Never | What it is |
+| It is called | Not used for it today | What it is |
 |---|---|---|
 | Order | Job, ticket | What one customer asked for, with its lines |
 | Line | Item, row | One product and its quantity on an order |
@@ -149,11 +149,11 @@ Colour contract:
 - Applies to: The order screen. A later screen of one record that has a map follows it.
 - Supersedes: nothing.
 
-### D-008  The product's names are those in Names
+### D-008  The product's names are those in Names, as decided to date
 
 - Date: 2026-06-15
-- Decision: Every screen and message calls a thing by the name its row in Names gives, and by
-  none of the names in that row's "Never" column.
+- Decision: A screen or a message calls a thing by the name its row in Names gives. The table
+  records the names in use now; a later decision changes a row and says which.
 - Why: The screens had three words for a pallet and two for closing an order. The table was
   drafted from the text of every screen and settled in one sitting.
 - Applies to: The whole product. A new thing is proposed as a row when it is first named.

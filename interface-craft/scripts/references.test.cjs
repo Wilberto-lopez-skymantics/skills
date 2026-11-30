@@ -36,8 +36,8 @@ const criteria = standards.split('\n## Major on sight\n')[0].split(/^### /m).sli
 });
 const ids = new Set(criteria.map((c) => c.id));
 // The major-on-sight list of the standards: number, role and criterion of each row.
-const onSight = [...standards.split('\n## Major on sight\n')[1].split('\n## Not an issue\n')[0].matchAll(/^\| (\d+) \| (.+?) \| ([A-Za-z ]+?) \| ([AVICR]\d+) \|$/gm)]
-  .map((m) => ({ n: Number(m[1]), role: m[3], criterion: m[4] }));
+const onSight = [...standards.split('\n## Major on sight\n')[1].split('\n## Not an issue\n')[0].matchAll(/^\| (\d+) \| (.+?) \| ([A-Za-z ]+?) \| ([AVICR]\d+) \| (.+) \|$/gm)]
+  .map((m) => ({ n: Number(m[1]), role: m[3], criterion: m[4], seen: m[5] }));
 
 test('the vendored sources are as their lock records them', () => {
   const run = spawnSync(process.execPath, [path.join(SKILL, 'scripts', 'update-sources.cjs'), '--check'], { encoding: 'utf8' });
@@ -107,14 +107,40 @@ test('every test says how it is checked, and every major-on-sight row belongs to
   for (const row of onSight) {
     assert.ok(ids.has(row.criterion), `major-on-sight row ${row.n} names ${row.criterion}`);
     assert.strictEqual(row.role, FAMILY[row.criterion[0]], `major-on-sight row ${row.n}: ${row.criterion} is not a criterion of ${row.role}`);
+    // How the row can be seen: by a count, by looking at a capture, or only in the running product.
+    assert.match(row.seen, /^(Count|Look|Product)\b/, `major-on-sight row ${row.n} does not say how it is seen: ${row.seen}`);
   }
+});
+
+test('the example files have the parts the format names, in its order', () => {
+  const format = read('references/decisions-format.md');
+  // The questions file: the parts of the table under "Where open proposals are kept".
+  const parts = [...format.split('\n### Where open proposals are kept\n')[1].split('\n## ')[0].matchAll(/^\| ([A-Z][^|]+?) \| /gm)].map((m) => m[1]).filter((p) => p !== 'Part');
+  assert.deepStrictEqual(parts, ['Waiting on the owner', 'Not ready to ask', 'Answered yes', 'Answered no', 'Also waiting, and not for the decisions file']);
+  const questions = read('assets/design-questions.example.md');
+  assert.deepStrictEqual([...questions.matchAll(/^## (.+)$/gm)].map((m) => m[1]), parts);
+  assert.deepStrictEqual([...questions.matchAll(/^### (.+)$/gm)].map((m) => m[1]), ['Style', 'Names', 'One screen', 'Scope'], 'the headings under "Waiting on the owner"');
+  // A number is given once: no two questions share one.
+  const numbers = [...questions.matchAll(/^(?:#### |- \*\*)(\d+)\. /gm)].map((m) => Number(m[1]));
+  assert.deepStrictEqual([...numbers].sort((a, b) => a - b), numbers.map((_, i) => i + 1), 'the questions are numbered from 1 with none twice and none missing');
+  for (const item of questions.split(/\n(?=#### )/).slice(1).filter((q) => q.includes('\n- Entry:'))) {
+    for (const field of ['Entry', 'Options', 'Recommended', 'Where it shows', 'Meanwhile']) assert.ok(item.includes(`\n- ${field}:`), `a question lacks "${field}": ${item.slice(0, 50)}`);
+  }
+  // The decisions file: its three parts, the header of Names, and every entry's fields.
+  const decisions = read('assets/design-decisions.example.md');
+  assert.deepStrictEqual([...decisions.matchAll(/^## (.+)$/gm)].map((m) => m[1]), ['Style', 'Names', 'Decisions']);
+  const header = '| It is called | Not used for it today | What it is |';
+  assert.ok(format.includes(`\n${header}\n`) && decisions.includes(`\n${header}\n`), 'the Names table has the same header in the format and in the example');
+  const entries = decisions.split(/\n(?=### D-\d{3} )/).slice(1);
+  assert.deepStrictEqual(entries.map((e) => e.slice(4, 9)), entries.map((_, i) => `D-${String(i + 1).padStart(3, '0')}`), 'the entries count up from D-001');
+  for (const e of entries) for (const field of ['Date', 'Decision', 'Why', 'Applies to', 'Supersedes']) assert.ok(e.includes(`\n- ${field}:`), `${e.slice(4, 9)} lacks "${field}"`);
 });
 
 test('SKILL.md lists every reference and example file, and every file it lists is there', () => {
   const table = skill.slice(skill.indexOf('\n## Reference files\n'), skill.indexOf('\n## The sources\n'));
   const listed = [...table.matchAll(/^\| `([^`]+)` \|/gm)].map((m) => m[1]).sort();
   assert.deepStrictEqual(listed, OURS.filter((f) => f !== 'SKILL.md').map((f) => f.split(path.sep).join('/')).sort());
-  for (const script of ['scripts/update-sources.cjs', 'scripts/references.test.cjs']) assert.ok(skill.includes(script) && fs.existsSync(path.join(SKILL, script)), `SKILL.md and the folder both hold ${script}`);
+  for (const script of ['scripts/update-sources.cjs', 'scripts/references.test.cjs', 'scripts/names.cjs', 'scripts/names.test.cjs']) assert.ok(skill.includes(script) && fs.existsSync(path.join(SKILL, script)), `SKILL.md and the folder both hold ${script}`);
 });
 
 test('a reference to a part of another file names a part that file has', () => {

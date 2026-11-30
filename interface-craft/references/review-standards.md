@@ -558,39 +558,48 @@ These failures are at least **major** whenever they are seen, whatever the style
 decisions file says. They are **blocker** when they stop the person finishing the task or mislead
 them into harm. Each belongs to one role and one criterion, so it is reported once.
 
-| # | Failure | Role | Criterion |
-|---|---|---|---|
-| 1 | A control with no accessible name | Accessibility | A2 |
-| 2 | A field whose only label is its placeholder | Accessibility | A2 |
-| 3 | A control the keyboard reaches that shows no focus indicator | Accessibility | A4 |
-| 4 | A control or a path a pointer can use and the keyboard cannot | Accessibility | A9 |
-| 5 | Body or control text below its required contrast ratio | Accessibility | A1 |
-| 6 | A state or a meaning carried by colour alone | Accessibility | A3 |
-| 7 | Content or a control clipped, overlapped or out of reach at 200% zoom, or zoom disabled | Accessibility | A7 |
-| 8 | Motion or auto-playing content that ignores a request for reduced motion | Accessibility | A10 |
-| 9 | Content that moves by itself for more than 5 seconds with no way to pause it | Accessibility | A10 |
-| 10 | A semantic colour used against its meaning (success colour on a destructive action) | Visual design | V5 |
-| 11 | A destructive action with no confirmation, no undo and no distinct look | Interaction | I7 |
-| 12 | An error that names no way to recover | Interaction | I5 |
-| 13 | What the person entered is thrown away by an error or a failed submit | Interaction | I5 |
-| 14 | A value cut short with no way to read it in full | Interaction | I9 |
-| 15 | Content or a control that exists only past a scroll edge or behind a fold, with no visible cue | Interaction | I9 |
-| 16 | A wait of more than 1 second with no sign that anything is happening | Interaction | I4 |
-| 17 | A message that reports a failure, or carries the only way to act, and disappears by itself | Interaction | I2 |
-| 18 | A field that refuses pasted input | Interaction | I6 |
-| 19 | A change of state shown by motion alone, with nothing left on the screen once it settles | Interaction | I11 |
-| 20 | Motion the person must wait out before they can act | Interaction | I11 |
-| 21 | Content or a control clipped, overlapped or out of reach at a captured size down to 320 px wide | Responsive design | R1 |
-| 22 | A target smaller than 24 by 24 px without the clear space that excuses it | Responsive design | R3 |
-| 23 | Content a person needs that is clipped or covered by something else, so that it cannot be read | Visual design | V7 |
-| 24 | Two actions of equal weight where one destroys or commits something and the other does not | Visual design | V1 |
-| 25 | A status or a confirmation that says something untrue ("Saved" before it is saved) | Content | C3 |
-| 26 | Consent ticked in advance, or a way to decline that is worded or styled to be missed | Content | C3 |
-| 27 | A cost, a charge or a binding consequence that first appears after the control that commits to it | Content | C4 |
-| 28 | Raw output where the person needs a value or a message: `undefined`, `null`, `NaN`, an error code with no words | Content | C5 |
-| 29 | The page scrolling sideways at a phone size | Responsive design | R1 |
-| 30 | A step that cannot be completed at the smallest size because something it needs is missing there | Responsive design | R2 |
-| 31 | A dialog whose actions cannot be reached at a captured size | Responsive design | R6 |
+The last column says how a row can be seen, so that a row nobody could see is reported as not
+verified and never as clear.
+
+- **Count:** a capture counts it. The name is the measurement or the probe that does. A count of
+  none is a pass, and only for what the count covers. With no capture, the row is not verified.
+- **Look:** a person or a model sees it on a capture's pictures, text or frames.
+- **Product:** it shows only in the running product or on a real device. A capture shows it only
+  where a step of a journey happens to.
+
+| # | Failure | Role | Criterion | Seen by |
+|---|---|---|---|---|
+| 1 | A control with no accessible name | Accessibility | A2 | Count: `labels.controls_without_name` |
+| 2 | A field whose only label is its placeholder | Accessibility | A2 | Count: `labels.fields_with_placeholder_only` |
+| 3 | A control the keyboard reaches that shows no focus indicator | Accessibility | A4 | Count: the keyboard walk, stops that show no focus |
+| 4 | A control or a path a pointer can use and the keyboard cannot | Accessibility | A9 | Count: the keyboard walk, controls never reached. Product, for a whole path |
+| 5 | Body or control text below its required contrast ratio | Accessibility | A1 | Count: `text.below_required_contrast` |
+| 6 | A state or a meaning carried by colour alone | Accessibility | A3 | Look: the picture in greyscale |
+| 7 | Content or a control clipped, overlapped or out of reach at 200% zoom, or zoom disabled | Accessibility | A7 | Product. A capture shows it only at a size taken to stand for the zoom |
+| 8 | Motion or auto-playing content that ignores a request for reduced motion | Accessibility | A10 | Count: declared motion, what still moves under reduced motion |
+| 9 | Content that moves by itself for more than 5 seconds with no way to pause it | Accessibility | A10 | Product |
+| 10 | A semantic colour used against its meaning (success colour on a destructive action) | Visual design | V5 | Look |
+| 11 | A destructive action with no confirmation, no undo and no distinct look | Interaction | I7 | Look, for the distinct look. Product, for the question and the undo, unless a step runs the action |
+| 12 | An error that names no way to recover | Interaction | I5 | Look, where a step shows the error |
+| 13 | What the person entered is thrown away by an error or a failed submit | Interaction | I5 | Product, unless a step shows the screen after the error |
+| 14 | A value cut short with no way to read it in full | Interaction | I9 | Look, for the cut. Product, for the way to read it in full |
+| 15 | Content or a control that exists only past a scroll edge or behind a fold, with no visible cue | Interaction | I9 | Look: the picture of the window |
+| 16 | A wait of more than 1 second with no sign that anything is happening | Interaction | I4 | Look: the frames or the declared motion of a step that waits. Otherwise product |
+| 17 | A message that reports a failure, or carries the only way to act, and disappears by itself | Interaction | I2 | Product |
+| 18 | A field that refuses pasted input | Interaction | I6 | Product |
+| 19 | A change of state shown by motion alone, with nothing left on the screen once it settles | Interaction | I11 | Look: the frames, and the picture once it settles |
+| 20 | Motion the person must wait out before they can act | Interaction | I11 | Count: declared motion, the time to settle. Product, for whether a press is taken meanwhile |
+| 21 | Content or a control clipped, overlapped or out of reach at a captured size down to 320 px wide | Responsive design | R1 | Count: `layout.overflowing_elements`, `layout.lies_on_something_else`, `layout.under_a_pinned_bar_wherever_the_page_is_scrolled`. Then look, for what is there on purpose |
+| 22 | A target smaller than 24 by 24 px without the clear space that excuses it | Responsive design | R3 | Count: `targets.smaller_than_24px_with_no_room_around` |
+| 23 | Content a person needs that is clipped or covered by something else, so that it cannot be read | Visual design | V7 | Count: `layout.lies_on_something_else`. Then look |
+| 24 | Two actions of equal weight where one destroys or commits something and the other does not | Visual design | V1 | Look |
+| 25 | A status or a confirmation that says something untrue ("Saved" before it is saved) | Content | C3 | Look, across the steps of a journey |
+| 26 | Consent ticked in advance, or a way to decline that is worded or styled to be missed | Content | C3 | Look, where a step shows the form |
+| 27 | A cost, a charge or a binding consequence that first appears after the control that commits to it | Content | C4 | Look, across the steps up to the one that commits |
+| 28 | Raw output where the person needs a value or a message: `undefined`, `null`, `NaN`, an error code with no words | Content | C5 | Look: the page text. `text.never_filled_in` counts text left unfilled, not raw output |
+| 29 | The page scrolling sideways at a phone size | Responsive design | R1 | Count: `layout.scrolls_sideways` |
+| 30 | A step that cannot be completed at the smallest size because something it needs is missing there | Responsive design | R2 | Look. A capture also stops at a step it cannot complete |
+| 31 | A dialog whose actions cannot be reached at a captured size | Responsive design | R6 | Count: `structure.open_dialogs` larger than the window |
 
 Rows 1, 3 to 8, 10 to 12, 14, 15, 19 and 21 are the escalation triggers of the `better-interface`
 source. Its "clipped at 320 px or 200% zoom" trigger is split in two (rows 7 and 21) so that each

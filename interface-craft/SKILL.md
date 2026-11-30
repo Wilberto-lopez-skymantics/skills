@@ -22,8 +22,9 @@ use.
 
 - It is not for marketing or landing pages. Those persuade a visitor; this is for screens a
   person works in.
-- If the project has stack conventions (in this repository, `frontend-ui-design`: Tailwind only,
-  ARIA rules, `specs/DESIGN.md` as the authority), those say **how** the code is written. This
+- If the project has stack conventions (a styling system it requires, rules for its markup, a
+  design document that is the authority for values; the `frontend-ui-design` skill is one such
+  set, where it is installed), those say **how** the code is written. This
   skill says **what** the result must be. Follow both; where the project's design document
   settles a value, it is the project's design system in the order below. Where a stack convention
   also names a look (a palette to reach for, a dark variant on everything, a colour for the focus
@@ -43,14 +44,17 @@ When two things disagree, the higher one wins.
 A source file never overrides the first three. If the project already has a value, that value is
 the answer, even when a source would choose differently.
 
-Two cases the order does not settle by itself:
+Three cases the order does not settle by itself:
 
 - **The project has no look to protect:** no Style section and no tokens. That is not a gap to
   fill from a source. See "When no look is recorded".
 - **The project freezes its design** (a design document, approved wireframes, an accepted
-  prototype). The frozen set is what is built, and a decision made after the freeze waits for the
-  project's own change procedure (`references/decisions-format.md`, "Where the project freezes
-  its design").
+  prototype). What is built, and what a decision does, depends on the state the project is in:
+  nothing frozen yet, frozen, or with a change open. Find out which before acting
+  (`references/decisions-format.md`, "Where the project freezes its design").
+- **The project keeps a decision log of its own.** A later decision there can overtake an entry
+  of the decisions file without anyone bringing it across. Look before relying on the file
+  (`references/decisions-format.md`, "Beside a decision log of the project's own").
 
 ## Working rules
 
@@ -73,9 +77,10 @@ it has none, there are two cases, and in neither is one invented in a leaf:
   take it from the owner of the topic in `references/ownership.md`, add it once as a shared token
   or component, and list it in the hand-back. It needs no question. (A product with no look at
   all: "When no look is recorded".)
-- **What the product is to be, its owner settles:** a colour with a new meaning, a name, an
-  arrangement, a thing the product did not do before. Propose it, as the two rules at the end of
-  this list say.
+- **What the product is to look like and be called, its owner settles:** a colour with a new
+  meaning, a name, an arrangement, where the interface offers a thing. Propose it, as the two
+  rules at the end of this list say. What the product does at all is not a design decision: it
+  belongs to the project's specification.
 
 **Say less on the screen.** A screen that explains itself in sentences is a screen whose labels and
 controls do not. Before a line of description, a hint under a field or a paragraph in an empty
@@ -159,10 +164,16 @@ Check your own work against `references/review-standards.md`:
 
 - Read the tests for the criteria your change touches, and confirm each on the running screen,
   at each size the product supports, with the keyboard, and with reduced motion on.
-- Go through its "Major on sight" list once for every screen you touched. None may remain. One
-  that cannot be put right without changing what the project has frozen goes first in the
-  hand-back, as waiting on a change request (`references/decisions-format.md`, "Where the project
-  freezes its design").
+- Go through its "Major on sight" list once for every screen you touched. None may remain. The
+  screens you touched are the ones your change shows on: for a shared token or component, every
+  screen that draws it. Where the change is not yours (a check across several commits), they are
+  the screens whose text or pictures differ between the capture before and the one after; a
+  change of typeface alone shows only in the pictures. The list's last column says how each row
+  is seen: by a count, by looking at a capture, or only in the running product. A row you could
+  not see is not verified, and is said so. One that cannot be put right without changing what the
+  project has frozen goes first in the hand-back: as waiting on a change request, or as part of
+  the change that is open (`references/decisions-format.md`, "Where the project freezes its
+  design").
 - Where the project captures its screens with `ux-quality-score`, measure as well as look. Open a
   run, capture the journeys your change touches and compare with the capture before: `UXQ
   new-run`, `capture.cjs --unit <journey>` and `UXQ regress --unit <journey>`, as steps 1 to 3 of
@@ -170,9 +181,12 @@ Check your own work against `references/review-standards.md`:
   counts worse on each screen: text below its contrast, controls with no name, keyboard stops that
   show no focus, controls the keyboard never reaches, controls under 24 px, things that cross or
   run off the page, things that still move under reduced motion. Put right every rise your change
-  caused, or say why it stands, and give what `regress` printed in the hand-back. A screen that
-  is a step of no journey yet cannot be compared this way: say that it was not measured, and name
-  the step that would cover it (adding one to the capture plan is the owner's call in that skill).
+  caused, or say why it stands, and give what `regress` printed in the hand-back. It gives counts
+  and not causes: to find what is behind a rise, open that screen's file in `facts/` of both
+  runs, and where the files keep only examples (the looks of buttons), compare its two pictures.
+  A rise you could not trace is reported as not traced. A screen that is a step of no journey yet
+  cannot be compared this way: say that it was not measured, and name the step that would cover
+  it (adding one to the capture plan is the owner's call in that skill).
 - Read the running text of each screen you touched: every sentence the person could do the step
   without is taken out. Where a capture exists from before your change, the count of running text
   has not grown without a reason you can state.
@@ -193,7 +207,8 @@ do not need `sources/`.
 | `references/ownership.md` | Which source owns each topic, the winner of every value conflict, and the topics no source owns |
 | `references/review-standards.md` | Outcomes on the screen for each criterion, the major-on-sight list, what is not an issue |
 | `references/severity.md` | One severity scale, and each source's words mapped onto it |
-| `references/decisions-format.md` | The format and rules of the project's decisions file, how an entry is proposed, and what changes where the project freezes its design |
+| `references/decisions-format.md` | The format and rules of the project's decisions file, how it stands beside a decision log of the project's own, how an entry is proposed, and what changes where the project freezes its design |
+| `assets/design-questions.example.md` | A filled-in example of the file that holds the questions still waiting on the owner |
 | `assets/design-decisions.example.md` | A filled-in example to copy |
 
 ## The sources
@@ -224,10 +239,12 @@ The reference files name each other, the source files and the criteria of the re
 test says whether they still hold together (Node 18 or later):
 
 ```bash
-node --test scripts/references.test.cjs
+node --test scripts/references.test.cjs scripts/names.test.cjs
 ```
 
-It checks that every path the routing and ownership tables name is a file under `sources/`, that
+The second tests `scripts/names.cjs`, which lists the names a product's screens use
+(`references/decisions-format.md`, "Names"). The first checks that every path the routing and
+ownership tables name is a file under `sources/`, that
 every criterion id used in this skill is one `references/review-standards.md` defines, and that
 every test there says how it is checked. Where `ux-quality-score` is installed beside this skill
 it also checks that the two agree: the same criteria under the same ids and names, and every
