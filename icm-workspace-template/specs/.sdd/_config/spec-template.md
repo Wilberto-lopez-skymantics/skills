@@ -4,7 +4,7 @@
 
 Canonical structure for `specs/SPEC.md` (filled-in reference: `examples/notes-service/specs/SPEC.md`). A fixed structure lets every stage — and every independent builder — find the same facts in the same place. Section numbers are stable: fixtures cite them in `derivedFrom`. Sections that do not apply stay, with one line: `N/A — <reason>`.
 
-Machine contracts in `specs/contracts/` are authoritative for the details they express. SPEC states the rules and points to them; ⊥ restate contract content in prose (two copies drift).
+Machine contracts in `specs/contracts/` are authoritative for the details they express. SPEC states the rules and points to them; ⊥ restate contract content in prose (two copies drift). ⊥ cite implementation code (`path:line`) in the spec: it is frozen, the code moves, and a spec-only builder never sees that code; for an adopted codebase the evidence lives in `specs/logs/01b-inventory/` (`inventory-template.md`).
 
 ```markdown
 # <System name>

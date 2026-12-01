@@ -181,7 +181,7 @@ flowchart TD
 |-------|---------|------|
 | `00_backprop` | Classify defect → Spec Change Request → approval → patch spec/contracts/oracle → re-freeze | Lock intact, backprop log, `--resume` target |
 | `01_brainstorming` | Short interview within a budget; slice scoped; one slice brief OK'd; draft spec with the core sections filled, the rest recorded as gaps with provisional assumptions | Draft sections (§0, §1, §3, §4, §5, UI §14) filled, DECISION_LOG, (DESIGN), interview log, GAPS.md well-formed (open rows and placeholders allowed) |
-| `01b_adoption` | Inventory an existing codebase, draft the spec of what it does today, plan the slices to harden; the existing system is the Stage 02 prototype and Stage 04 records its characterization oracle | Same draft gate as 01, incl. the interview log |
+| `01b_adoption` | Inventory an existing codebase (the scan and its count by kind are kept in `specs/logs/01b-inventory/`), draft the spec of what it does today, plan the slices to harden; the existing system is the Stage 02 prototype and Stage 04 records its characterization oracle | Same draft gate as 01, incl. the interview log |
 | `02_prototype` | Working prototype of the slice built from the brief (every project type), shown as numbered versions; the user answers the open policy gaps on screen and accepts | Run line + ≥ 1 version row, `--approved-by`, valid GAPS.md, (iterations) old oracle green or declared |
 | `03_hardening` | Contracts compiled against the prototype; spec completed; Decision Inventory; Red Team rounds 1–3 with the prototype running; sampled diff-expect; wireframes captured from the prototype (UI) | `check --contracts` with a complete spec, slice ≤ cap, Outcome Table matching the contracts, fresh inventory, ≥ 1 round and no open ruling, sampled diff-expect, (UI) wireframes + relative-linked DESIGN.md section |
 | `04_writing_implementation_phases` | Oracle synthesis (recorded A vs predicted B), phases, user-approved freeze | Full `check`, zero open gaps, generated cases green on the prototype, lock intact |
@@ -238,7 +238,7 @@ specs/
 ├── spec.lock.json             ← lock manifest (hashes, approvals, history)
 ├── DECISION_LOG.md · IMPLEMENTATION_PHASES.md · GAPS.md · backprop-log.md
 ├── changes/SCR-*.md           ← Spec Change Requests
-├── logs/                      ← 01-interview, 02-prototype, 03-swarm/-rulings/-decisions, agenda.md, dashboard.html, oracle/diff reports, transitions.jsonl (+ decisions.fingerprint.json), upgrade-<version>.md, VAT screenshots
+├── logs/                      ← 01-interview, 01b-inventory/ (adopted codebases), 02-prototype, 03-swarm/-rulings/-decisions, agenda.md, dashboard.html, oracle/diff reports, transitions.jsonl (+ decisions.fingerprint.json), upgrade-<version>.md, VAT screenshots
 ├── dev-swarm-reconciliation.md · VAT_REPORT.md · EQUIVALENCE_REPORT.md
 └── .sdd/_config/sdd-state.json ← pipeline pointer (written by `sdd.cjs transition`)
 ```

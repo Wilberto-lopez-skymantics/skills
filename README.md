@@ -47,7 +47,7 @@ flowchart LR
 | Stage | Who | Produces |
 |---|---|---|
 | 01 Brainstorm | you + agent (≤ 12 questions, one brief to OK) | `SPEC.md` draft, decision log, gap register with provisional answers, design tokens (UI) |
-| 01b Adoption | agent + you (same budget) | The same, written from what the code does today, plus a slicing plan |
+| 01b Adoption | agent + you (same budget) | The same, written from what the code does today, plus the scan's inventory and a slicing plan |
 | 02 Prototype | you (demos) + agent (builds) | A working slice, one version row per demo, your acceptance recorded by the tool |
 | 03 Hardening | agent, prototype running; you answer batched policy questions | Machine contracts, a complete spec, Red Team rulings, captured wireframes (UI) |
 | 04 Oracle + freeze | agent; you approve the freeze | Oracle cases derived from the spec (two interpretations, zero disagreements), phases, `spec.lock.json` |

@@ -1387,7 +1387,7 @@ $V_4$: Rate-limit token requests: max 3 requests per IP per hour.</pre>
         badgeColor: 'var(--cyan)',
         gate: '<strong>⛔ GATE:</strong> At most 12 interview questions (one per message) and the core flow must close: the first slice\'s inputs, outputs and failure cases are named. Everything else is written as a provisional answer in <code>GAPS.md</code>, not asked. Stage 01b does the same from an inventory of what the code does today, using any existing spec documents as evidence of intent.',
         inputs: ['Your idea, or an existing codebase (01b)', 'specs/.sdd/_config/references/extraction-closure.md (core-flow gate)', 'Existing spec documents, if any (01b)'],
-        outputs: ['specs/SPEC.md (draft, [PENDING] placeholders allowed)', 'specs/DESIGN.md tokens (UI)', 'specs/DECISION_LOG.md', 'specs/GAPS.md (provisional answers)', 'specs/logs/01-interview.md', 'Slice brief (01b: slicing plan)'],
+        outputs: ['specs/SPEC.md (draft, [PENDING] placeholders allowed)', 'specs/DESIGN.md tokens (UI)', 'specs/DECISION_LOG.md', 'specs/GAPS.md (provisional answers)', 'specs/logs/01-interview.md', 'specs/logs/01b-inventory/ (01b: the scan and its count by kind)', 'Slice brief (01b: slicing plan)'],
         contractCaveman: `! one question per message, ≤ budgets.interviewQuestions (12)
 ! close the core flow of the first slice (inputs, outputs, failures)
 ! unanswered → GAPS.md with a provisional answer, not a question
@@ -1398,7 +1398,7 @@ $V_4$: Rate-limit token requests: max 3 requests per IP per hour.</pre>
 2. Stop when the first slice's core flow closes; record everything else as a provisional answer.
 3. Write the slice brief and get the user's OK.
 4. Draft SPEC.md, DESIGN.md tokens and the decision log; placeholders are allowed and tagged.
-5. For an existing codebase (01b): inventory behaviour, write the draft from it, and propose a slicing plan.`
+5. For an existing codebase (01b): inventory behaviour (the scan is written to specs/logs/01b-inventory/ with a count by kind), write the draft from it without citing code in the frozen files, and propose a slicing plan.`
       },
       '02': {
         name: '02_prototype',
