@@ -180,8 +180,11 @@ Check your own work against `references/review-standards.md`:
   "A scoring run" in that skill say. No reviewer is started. `regress` lists what the new capture
   counts worse on each screen: text below its contrast, controls with no name, keyboard stops that
   show no focus, controls the keyboard never reaches, controls under 24 px, things that cross or
-  run off the page, things that still move under reduced motion. Put right every rise your change
-  caused, or say why it stands, and give what `regress` printed in the hand-back. It gives counts
+  run off the page, things that still move under reduced motion, a layout that shifts by itself
+  after it is drawn. Put right every rise your change
+  caused, or say why it stands, and give what `regress` printed in the hand-back. Where it lists
+  screens under `other_data`, the two captures did not show the same data, and a rise on such a
+  screen may be the data and not your change: say so in the hand-back. It gives counts
   and not causes: to find what is behind a rise, open that screen's file in `facts/` of both
   runs, and where the files keep only examples (the looks of buttons), compare its two pictures.
   A rise you could not trace is reported as not traced. A screen that is a step of no journey yet

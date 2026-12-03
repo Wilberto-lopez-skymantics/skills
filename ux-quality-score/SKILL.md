@@ -27,8 +27,9 @@ one) while working toward a target and keep two for the run that confirms it, an
 to the ceiling of the most serious issue any of its reviewers left standing (`combine: "floor"`); see
 "The improvement loop". A script (`scripts/uxq.cjs`) builds what each reviewer sees, checks every
 result, has a serious issue that rests on one reviewer's word checked by a fresh specialist, combines
-the scores, ranks the fixes, compares what each capture measured with the capture before it, and
-records each run.
+the scores, ranks the fixes, compares what each capture measured with the capture before it, says
+which problems the run before also reported and whether both runs showed the same data, and records
+each run.
 
 ## The ideas everything else follows from
 
@@ -194,7 +195,9 @@ rules about where reports and evidence live, follow them.
    screenshots it expects and how many reviewers a full run starts. Score a committed state of the
    application so the ledger entry points at something that can be checked out again.
 2. **Capture the screens.** Start the application from the same known data every run (a seed or
-   fixture), so that a change in score means a change in the interface. Then
+   fixture), so that a change in score means a change in the interface. On live data the same
+   screens show other data in every run. `regress` and the scorecard then say so, and part of any
+   change in score between the two runs is the data. Then
    `node <this skill>/scripts/capture.cjs --config CFG --run RUN` replays each journey once per screen
    size in a fresh private window and saves, per step, a screenshot at exactly the configured width,
    the page text and the measurements. It then replays the journey once more with motion left on (the
@@ -214,11 +217,19 @@ rules about where reports and evidence live, follow them.
 3. **Compare with the capture before.** When an earlier run captured the same journeys,
    `UXQ regress --config CFG --run RUN` lists what this capture counted worse than the last one, per
    journey, step and screen size (faint text, small controls, sideways overflow, missing labels,
-   keyboard stops that show no focus, things that still move under reduced motion), and what it
+   keyboard stops that show no focus, things that still move under reduced motion, a layout that
+   shifts by itself after it is drawn), and what it
    counted better. It exits with code 2 when anything got worse. It costs no reviewer, so run it
    before starting any: a fix that broke something else shows here first. In the loop, put right what
    it lists and capture again, or write in `improve.md` why a rise is intended. `--against <run>`
    names the run to compare with; by default it is the latest earlier run that measured the journey.
+
+   Under `other_data` it also lists the screens that showed other data than the earlier capture:
+   the two captures have under half of their numbers in common. That is no regression. It means
+   the reviewers are about to score the same screens with other data on them, and a change in their
+   scores may then be the data. Start the application from the known data and capture again. Where
+   that is not possible, tell the user before any reviewer is started, and say it again when you
+   report. `score` makes the same check against the last run that was scored.
 4. **Start the reviewers.** `UXQ bundle --config CFG --run RUN` prints one entry per reviewer with a
    `dir` and a `prompt`. Start one fresh agent per entry, all in one message, each with exactly its
    `prompt`.
@@ -253,6 +264,15 @@ rules about where reports and evidence live, follow them.
      counted again after a second look changed the reviewer's most serious issue.
    - A role shown as `(held)` on the scorecard is under `combine: "floor"`: its mean was above the
      ceiling one of its reviewers' issues set, and it counts at that ceiling.
+   - When an earlier comparable run scored the journey, the scorecard has a section "Compared with
+     the run before", and `score` prints its counts under `against`. The section says whether the
+     two runs showed the same data. It counts the problems reported in both runs, now only and then
+     only. It sets every major or blocker of either run beside what the other run said of it. Read
+     it before you report a change in score: "When a score falls after the fixes" below says what
+     to look for.
+   - Where a role had one reviewer, the scorecard says so, and a change of under 25 points against a
+     run that also had one is marked `*`. Two reviewers of the same screens may differ by that much
+     and still count as agreeing, so such a change is not a finding by itself.
 8. **Check the grouping.** Several reviewers report the same problem in their own words, so `score`
    groups reports into problems by the distinctive words they share; the fix order shows each problem
    once. If a group plainly holds two different problems, or two groups are plainly one, write
@@ -260,6 +280,17 @@ rules about where reports and evidence live, follow them.
    `--rescore --no-ledger`. Grouping changes the fix order and which serious issues stand on one
    reviewer's word, never a score directly: if `status` then says issues are waiting for a second
    look, run step 6 again and `score --rescore`.
+
+   The pairs in "Compared with the run before" are made the same way, across the two runs, and err
+   the same way. Read the pair under each serious problem there. `findings.md` lists every pair,
+   the least alike first, under "Paired with the run before". A pair is wrong when its two reports
+   are plainly not one problem. A pair is missing when a problem plainly repeats one that the
+   section says was not reported. Correct both in `runs/<id>/same-as.json`: an issue id of this run
+   mapped to the issue id that it repeats, to a list of them, or to `null` when it repeats nothing.
+   Both ids stand in backticks beside the two reports. The earlier id is always an id of the run
+   that the section's first line names; a line about a run further back prints no id, because that
+   run cannot be named in the file. Then score again with `--rescore --no-ledger`. A pair never
+   changes a score.
 9. **Report.** See "Reporting".
 
 ## The improvement loop
@@ -381,6 +412,30 @@ keep going, those limits no longer apply; everything else does, the stop at a pl
 information, not failure: report it plainly and look at which role moved. If the last full run says the
 reviewers are too harsh, tell the user: the target may be out of reach of these reviewers rather than
 of the product.
+
+**When a score falls after the fixes.** Fixing every issue of one round does not mean that the next
+round finds none. Its reviewers are new, and they report what they notice. Before you tell the user
+that a round made things worse, read "Compared with the run before" on the scorecard. Say which of
+these four the fall is made of:
+
+- *The fixes broke something.* A serious problem that no earlier run reported, on a screen that the
+  round changed. `regress` often showed it first. This is the only kind that the round caused: put
+  it right.
+- *The same problem, graded higher.* A serious problem that an earlier run reported as minor, where
+  nothing changed. The interface is as it was, and a new reviewer graded it more severely. Where a
+  second look upheld the major, treat it as one: the earlier run scored that role too kindly. The
+  fall is not the round's doing.
+- *Other data.* The screens showed other data than last time, and the problem is one that only this
+  data shows. It was there before the round. Fix it, and capture the next run from the same known
+  data.
+- *Waiting on the user.* A serious problem that every run reports and that is not yours to fix: a
+  behaviour change, or a choice the user has not made. No fixing round moves it. Every reviewer who
+  reports it counts 74 at most, until the user answers.
+
+Tell the user the fall and what it is made of in the same message. A round that fixed only minor
+issues seldom shows in a score: a reviewer who leaves four or more minor issues standing scores 75
+to 79, however many were fixed before. Such a round shows in the count of problems reported then
+and not now.
 
 Never move a score by any means other than changing the product: the isolation rules, the rule against
 tuning the measurement and the project's own approval rules hold for every round. Where a fix needs
@@ -575,6 +630,13 @@ A number today should mean what it meant a year ago.
 - **The config is part of the measurement.** Adding journeys, rewording a persona or a goal, changing
   roles, weights, screen sizes or the number of reviewers starts a new series. That is fine when the
   product grows; do it on purpose and tell the user.
+- **So is the data on the screens.** No hash covers it, so two runs on other data still count as one
+  series. The scorecard and `regress` say when two captures of a screen have under half of their
+  numbers in common. A change in score between two such runs is partly the data. Capture every run
+  from the same known data. Where the product can only be captured live, say so with every score.
+- **One reviewer to a role measures less.** Agreement is not measured, and one reviewer's grading of
+  one issue decides whether a role counts 74 at most or 75 and more. Use one reviewer to screen
+  between fixing rounds, and two for any run whose number will be compared or reported as a result.
 - **The decisions file is recorded, not frozen.** It grows as the project decides things, so it is
   not part of the config hash and a new decision does not start a new series. Each run keeps the copy
   its specialists were handed and its hash (`decisions_sha`), and `score` warns when it differs from
@@ -605,6 +667,11 @@ comparable run. In the loop, add where each journey stands against the target. T
   not checked;
 - what `regress` showed against the capture before, and whether the design decisions handed to the
   specialists changed;
+- against the run before, from "Compared with the run before": whether both runs showed the same
+  data, and for each serious problem whether the earlier run reported it too and how seriously. When
+  a score fell, say which kind of fall it was ("When a score falls after the fixes");
+- how many reviewers each role had, and, where it was one, that a change of under 25 points for a
+  role is not a finding by itself;
 - anything the capture hid as not part of the product, since the reviewers did not see the pages as
   they were;
 - layout studies: the screens one is due on, and for each study run, how the reviewers ranked the

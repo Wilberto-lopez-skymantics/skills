@@ -94,6 +94,13 @@ const scoringRules = () => JSON.stringify({ rules: 8, CAP, FINISHED_CAP, OUTCOME
 const COMBINES = ['mean', 'floor'];
 // Grouping issues that describe the same problem (fix order only, never a score).
 const ALIKE = { same_check_and_step: 0.2, same_step: 0.3, elsewhere: 0.45 };
+// What a screen showed, for telling whether two runs showed the same data (a warning only, never a
+// score): how many of its numbers are kept as a sample, how few numbers are too few to tell by, and the
+// share of their numbers that two captures must have in common to count as the same data (inCommon).
+const SHOWN = { kept: 512, too_few: 20, same: 0.5 };
+// A layout shift is a fraction, not a count: a change smaller than this comes and goes with the timing
+// of a capture, and `regress` lists it neither as a rise nor as a fall.
+const SHIFT_LEAST = 0.05;
 // The only words a reviewer ever receives from the caller. Nothing may be added to it.
 const spawnPrompt = (dir) => `Open the folder ${dir} and read README.md there. Do exactly what it asks, using only the files in that folder.`;
 
@@ -933,23 +940,29 @@ const COMMON_WORDS = new Set('the and for that this with not but are was were ha
 function distinctiveWords(statement) {
   return [...new Set(String(statement).toLowerCase().replace(/[’']/g, '').split(/[^a-z0-9@.%$]+/).map((t) => t.replace(/^\.+|\.+$/g, '')).filter((t) => t.length >= 3 && !COMMON_WORDS.has(t)))];
 }
-function groupFindings(findings, manual = {}) {
-  const labelOf = {};
-  for (const [label, ids] of Object.entries(manual)) for (const id of ids) labelOf[id] = label;
-  const words = new Map(findings.map((f) => [f.id, distinctiveWords(f.statement)]));
+// How alike two of these reports are, from 0 to 1: the distinctive words they share, each counted by
+// how rare it is among the reports compared. The reports are told apart as objects, not by id, since
+// two runs use the same ids.
+function alikeness(findings) {
+  const words = new Map(findings.map((f) => [f, distinctiveWords(f.statement)]));
   const seenIn = new Map();
   for (const list of words.values()) for (const w of list) seenIn.set(w, (seenIn.get(w) || 0) + 1);
   // A word many issues use says little about which problem an issue is about; a rare one says a lot.
   const vectors = new Map(findings.map((f) => {
-    const v = new Map(words.get(f.id).map((w) => [w, Math.log(1 + findings.length / seenIn.get(w))]));
-    return [f.id, { v, length: Math.sqrt([...v.values()].reduce((s, x) => s + x * x, 0)) || 1 }];
+    const v = new Map(words.get(f).map((w) => [w, Math.log(1 + findings.length / seenIn.get(w))]));
+    return [f, { v, length: Math.sqrt([...v.values()].reduce((s, x) => s + x * x, 0)) || 1 }];
   }));
-  const alike = (a, b) => {
-    const x = vectors.get(a.id); const y = vectors.get(b.id);
+  return (a, b) => {
+    const x = vectors.get(a); const y = vectors.get(b);
     let dot = 0;
     for (const [w, weight] of x.v) if (y.v.has(w)) dot += weight * y.v.get(w);
     return dot / (x.length * y.length);
   };
+}
+function groupFindings(findings, manual = {}) {
+  const labelOf = {};
+  for (const [label, ids] of Object.entries(manual)) for (const id of ids) labelOf[id] = label;
+  const alike = alikeness(findings);
   const needed = (a, b) => {
     if (a.unit !== b.unit || a.step !== b.step) return ALIKE.elsewhere;
     return a.check && a.check === b.check ? ALIKE.same_check_and_step : ALIKE.same_step;
@@ -1086,24 +1099,41 @@ function renderScorecard(card, cfg, rubric, previous, previousUnits) {
     `Run \`${card.run_id}\` (${card.date}, commit \`${card.commit}\`), rubric ${card.rubric_version} (\`${card.rubric_sha}\`), config \`${card.config_sha}\`; ${card.mode === 'screen' ? 'a screening run (journeys only, no control units)' : 'a confirming run'}.`, '',
     `**Overall: ${show(card.overall_score)}**${previous ? ` (${delta(card.overall_score, previous.overall_score)} against run \`${previous.run_id}\`)` : ''}. Every score is 0 to 100: the mean of what the reviewers of each role scored, each held to the ceiling of its own issues${card.combine === 'floor' ? ', and the role held to the lowest of those ceilings' : ''}.`, ''];
   if (card.decisions) lines.push(`The specialists were handed the project's design decisions (\`${card.decisions.sha}\`${card.decisions.entries !== null ? `, ${card.decisions.entries} recorded decision(s)` : ''}): a choice recorded there is not an issue.`, '');
+  // With one reviewer to a role, say what the number rests on before anyone reads it.
+  const scored = (u, r) => u.roles[r] && u.roles[r].score !== null;
+  const usedRoles = ROLES.filter((r) => real.some((u) => scored(u, r)));
+  const oneEach = (r) => real.filter((u) => scored(u, r)).every((u) => u.roles[r].judges === 1);
+  const alone = usedRoles.filter(oneEach);
+  if (alone.length) lines.push(`**One reviewer to a role.** ${alone.length === usedRoles.length ? 'Each role\'s score' : `The score of ${alone.map(title).join(', ')}`} for a journey is one reviewer's reading. A reviewer who leaves a major issue standing counts 74 at most, and the scale asks for 75 or more when only minor issues are left. So one reviewer's grading of one issue decides which side of that line a role lands on, and this run does not measure whether a second reviewer would agree.`, '');
+  // A change between two single reviewers that is smaller than the spread two reviewers of the same
+  // screens may have and still count as agreeing is marked: by itself it is not a finding. In the roles
+  // table that holds only where one journey made the role's score, so that it too is one reviewer's.
+  const within = (now, before) => notNull(now) && notNull(before) && now !== before && Math.abs(now - before) < CONTESTED_SPREAD;
+  const oneNow = (r) => real.filter((u) => scored(u, r)).length === 1 && oneEach(r);
+  const oneThen = (r) => { const had = ((previous || {}).unit_scores || []).filter((u) => notNull((u.roles || {})[r])); return had.length === 1 && (had[0].judges || {})[r] === 1; };
+  let marked = false;
+  const mark = (yes) => { if (yes) marked = true; return yes ? '\\*' : ''; };
   lines.push('## Roles, weakest first', '', '| Role | Score | Change | Weakest journey |', '|---|---|---|---|');
   const ranked = ROLES.filter((r) => card.role_scores[r] !== null).sort((a, b) => card.role_scores[a] - card.role_scores[b]);
   for (const role of ranked) {
     const weakest = real.filter((u) => u.roles[role] && u.roles[role].score !== null).sort((a, b) => a.roles[role].score - b.roles[role].score)[0];
-    lines.push(`| ${title(role)} | **${card.role_scores[role]}** | ${previous && previous.role_scores ? delta(card.role_scores[role], previous.role_scores[role]) : ''} | ${weakest ? `\`${weakest.id}\` ${weakest.roles[role].score}` : ''} |`);
+    const was = previous && previous.role_scores ? previous.role_scores[role] : null;
+    lines.push(`| ${title(role)} | **${card.role_scores[role]}** | ${previous && previous.role_scores ? `${delta(card.role_scores[role], was)}${mark(oneNow(role) && oneThen(role) && within(card.role_scores[role], was))}` : ''} | ${weakest ? `\`${weakest.id}\` ${weakest.roles[role].score}` : ''} |`);
   }
   const used = ROLES.filter((r) => real.some((u) => u.roles[r]));
   lines.push('', '## Journeys, weakest first', '', `| Journey | Overall | ${used.map(title).join(' | ')} |`, `|---|---|${used.map(() => '---').join('|')}|`);
   [...real].filter((u) => u.overall !== null).sort((a, b) => a.overall - b.overall).forEach((u) => {
     const prev = (previousUnits || {})[u.id];
-    const cellFor = (r) => { const x = u.roles[r]; if (!x || x.score === null) return ''; return `${x.score}${x.held_to !== undefined ? ' (held)' : ''}${x.contested ? ' (disagree)' : ''}${prev && prev.roles ? ` ${delta(x.score, prev.roles[r])}` : ''}`; };
+    const cellFor = (r) => { const x = u.roles[r]; if (!x || x.score === null) return ''; return `${x.score}${x.held_to !== undefined ? ' (held)' : ''}${x.contested ? ' (disagree)' : ''}${prev && prev.roles ? ` ${delta(x.score, prev.roles[r])}${mark(x.judges === 1 && (prev.judges || {})[r] === 1 && within(x.score, prev.roles[r]))}` : ''}`; };
     lines.push(`| \`${u.id}\` | ${u.overall}${prev ? ` ${delta(u.overall, prev.overall)}` : ''} | ${used.map(cellFor).join(' | ')} |`);
   });
+  if (marked) lines.push('', `\\* One reviewer scored this role in both runs, and the change is under ${CONTESTED_SPREAD} points. Two reviewers of the same screens may differ by that much and still count as agreeing. So the change alone does not show that the interface got better or worse: read it with the comparison of problems below.`);
   const stand = real.filter((u) => u.overall !== null && u.standing);
   if (stand.length) {
     lines.push('', '## What stands in each journey', '', 'Problems left standing, each counted once however many reviewers reported it.', '', `| Journey | ${SEVERITIES.join(' | ')} |`, `|---|${SEVERITIES.map(() => '---').join('|')}|`);
     for (const u of stand) lines.push(`| \`${u.id}\` | ${SEVERITIES.map((x) => u.standing[x]).join(' | ')} |`);
   }
+  lines.push(...renderAgainst(card, title));
   lines.push('', '## How strict the reviewers were', '');
   const s = card.sensitivity;
   if (!s) lines.push('Not measured: the config has no control unit.', '');
@@ -1163,7 +1193,261 @@ function renderFindings(card, rubric) {
     for (const g of grouped) lines.push(`- ${cell(g.label).slice(0, 160)}`, `  - ${g.issues.map((id) => `\`${id}\``).join(', ')}`);
     lines.push('');
   }
+  // Every pair with the earlier run, the least alike first: that is where a wrong pair is most likely.
+  const pairs = (card.against || []).flatMap((a) => (a.pairs || []).map((x) => ({ ...x, run_id: a.run_id })));
+  if (pairs.length) {
+    const order = (x) => (x.alike === null ? 2 : x.alike);
+    lines.push(`## Paired with the run before (${pairs.length})`, '', 'Each problem of this run that the earlier run also reported, the least alike first: that is where a wrong pair is most likely. The number says how alike the two reports are, from 0 to 1. To correct a pair, write `same-as.json` in the run: an issue id of this run mapped to the issue id of the earlier run that it repeats, to a list of them, or to `null` when it repeats nothing reported before. Then score again with `--rescore --no-ledger`. No score depends on a pair.', '');
+    for (const x of [...pairs].sort((a, b) => order(a) - order(b))) {
+      // The two reports the likeness was measured between, which are not always the two the problems are named by.
+      const now = x.by ? x.by.now : { id: x.now.id, statement: x.now.label };
+      const then = x.by ? x.by.then : { id: x.then.id, statement: x.then.label };
+      lines.push(`- ${x.alike === null ? 'set in `same-as.json`' : x.alike}: \`${now.id}\` and \`${then.id}\` of run \`${x.run_id}\` (${x.now.severity} now, ${x.then.severity} then)${x.also ? '; this run\'s problem repeats another earlier one as well' : ''}`,
+        `  - Now: ${shortly(now.statement, 200)}`, `  - Then: ${shortly(then.statement, 200)}`);
+    }
+    lines.push('');
+  }
   return lines.join('\n');
+}
+
+// ---------------------------------------------------------------- between two runs
+// A score moves between two runs for three reasons that the number cannot tell apart: the interface
+// changed, the screens showed other data, or new reviewers noticed and graded other things. What
+// follows reads the second and the third from the files, so that a change in score can be traced to
+// its cause. None of it changes a score.
+
+// What a screen showed. Every word of two characters or more with a digit in it (a count, an amount,
+// a time, an identifier) is taken as data; the other words are mostly the product's own, and a fix may
+// change them. A sample of those numbers is kept with the scorecard, drawn the same way from every
+// capture (the lowest of their hashes), so that two captures can be compared later without their pages.
+function shownBy(text) {
+  const numbers = new Set(String(text).split(/[^A-Za-z0-9.,:%+\-/]+/).map((w) => w.replace(/^[.,:\-/+]+|[.,:\-/]+$/g, '')).filter((w) => w.length >= 2 && /\d/.test(w)));
+  // The sample is one string of eight-character hashes, so that it stays one line of the scorecard.
+  return { numbers: numbers.size, sample: [...numbers].map((w) => sha(w, 8)).sort().slice(0, SHOWN.kept).join('') };
+}
+// How much of their numbers two captures of a screen have in common, from 0 to 1: of the numbers of
+// the capture that shows fewer, the share that the other shows too. So a screen that gained or lost a
+// column of the same data still shows the same data, and only other data brings the share down.
+// Null where it cannot be told. A sample is cut where a capture has more numbers than it keeps, and
+// beyond its highest hash nothing is known of that capture. So the two are compared up to the lower of
+// those cuts, where both samples are whole: the share is exact when neither is cut, and otherwise an
+// estimate from that part. It is not told where either capture has too few numbers, or where that
+// part holds too few of the smaller capture's numbers (one capture many times the size of the other).
+function inCommon(a, b) {
+  if (!a || !b || a.numbers < SHOWN.too_few || b.numbers < SHOWN.too_few) return null;
+  const hashes = (x) => String(x.sample || '').match(/.{8}/g) || [];
+  const [small, large] = a.numbers <= b.numbers ? [a, b] : [b, a];
+  const mine = hashes(small); const theirs = hashes(large);
+  const cutAt = (x, h) => (h.length && x.numbers > h.length ? h[h.length - 1] : null);
+  const limit = [cutAt(small, mine), cutAt(large, theirs)].filter(Boolean).sort()[0] || null;
+  const reach = (h) => (limit ? h.filter((x) => x <= limit) : h);
+  const told = reach(mine); const other = new Set(reach(theirs));
+  if (told.length < SHOWN.too_few) return null;
+  return round(told.filter((h) => other.has(h)).length / told.length, 2);
+}
+// The page text of one journey's evidence: { '<step>.<size>': what that screen showed }.
+function shownOf(evidenceDir) {
+  const dir = path.join(evidenceDir, 'pages');
+  if (!fs.existsSync(dir)) return {};
+  return Object.fromEntries(fs.readdirSync(dir).filter((f) => f.endsWith('.txt')).sort().map((f) => [f.replace(/\.txt$/, ''), shownBy(fs.readFileSync(path.join(dir, f), 'utf8'))]));
+}
+// Whether two captures of a journey showed the same data, screen by screen. Null when no screen of it
+// can be told: no page text on one side, or too few numbers on every screen.
+function sameData(now, then) {
+  const rows = [];
+  for (const [key, shown] of Object.entries(now || {})) {
+    const share = inCommon((then || {})[key], shown);
+    if (share === null) continue;
+    const [step, size] = key.split('.');
+    rows.push({ step, size, in_common: share });
+  }
+  if (!rows.length) return null;
+  const which = rows.filter((r) => r.in_common < SHOWN.same);
+  return { screens: rows.length, other_data: which.length, least: rows.reduce((a, b) => (b.in_common < a.in_common ? b : a)), ...(which.length ? { which } : {}) };
+}
+
+const serious = (p) => p.severity === 'blocker' || p.severity === 'major';
+const moreSerious = (a, b) => SEVERITY_WEIGHT[a.severity] - SEVERITY_WEIGHT[b.severity];
+// A run's problems in one journey, each with the reports made of it there.
+function problemsOf(card, unitId) {
+  const byId = new Map((card.issues || []).filter((f) => f.unit === unitId).map((f) => [f.id, f]));
+  return (card.fix_list || []).map((g) => {
+    const members = (g.issues || []).map((id) => byId.get(id)).filter(Boolean);
+    if (!members.length) return null;
+    const head = [...members].sort((a, b) => moreSerious(b, a) || a.id.localeCompare(b.id))[0];
+    return { id: head.id, severity: worstOf(members), roles: [...new Set(members.map((m) => m.role))], step: head.step || null, label: head.statement, members };
+  }).filter(Boolean);
+}
+// same-as.json of a run: an issue id of this run mapped to the issue id of the earlier run that it
+// repeats, to a list of them, or to null when it repeats nothing reported before.
+function readSaid(file, mine) {
+  if (!fs.existsSync(file)) return {};
+  let said;
+  try { said = readJson(file); } catch (e) { fail(`same-as.json is not valid JSON (${e.message})`); }
+  if (!said || typeof said !== 'object' || Array.isArray(said)) fail('same-as.json must be an object: an issue id of this run mapped to the issue id of the earlier run it repeats, to a list of them, or to null');
+  for (const [id, to] of Object.entries(said)) {
+    if (!mine.has(id)) fail(`same-as.json: ${id} is no issue of this run`);
+    const ids = Array.isArray(to) ? to : [to];
+    if (to !== null && (!ids.length || ids.some((x) => typeof x !== 'string' || !x))) fail(`same-as.json: ${id} must be mapped to an issue id of the earlier run, to a list of them, or to null`);
+  }
+  return said;
+}
+// Which problems of a run an earlier run also reported. Reports are paired by the likeness that groups
+// them within one run, with one allowance: a report filed under no step is about the whole journey, so
+// it may be the same problem as a report filed under any step. Every problem of this run is paired
+// with the earlier problem most like it. An earlier major or blocker left over is then paired with the
+// problem of this run most like it (`also`), since one report may repeat two earlier ones and a
+// serious problem must not read as gone while a report of this run is like it. `said` (same-as.json)
+// settles the pairs of the problems it names. A pair is a reading aid, never a score.
+function sameProblems(now, then, said = {}, thenRun = 'the earlier run') {
+  const alike = alikeness([...now, ...then].flatMap((p) => p.members));
+  const check = (f) => f.check || f.criterion;
+  const needed = (a, b) => {
+    if (a.step && b.step && a.step !== b.step) return ALIKE.elsewhere;
+    return check(a) && check(a) === check(b) ? ALIKE.same_check_and_step : ALIKE.same_step;
+  };
+  // How alike two problems are: their two most alike reports, where those are alike enough; else 0.
+  // `by` names those two reports: they are what a reader has to see to judge the pair.
+  const likeness = (p, q) => { let top = 0; let by = null; for (const m of p.members) for (const n of q.members) { const s = alike(m, n); if (s >= needed(m, n) && s > top) { top = s; by = { now: m, then: n }; } } return { top, by }; };
+  const thenOf = new Map(then.flatMap((p) => p.members.map((m) => [m.id, p])));
+  const pairs = []; const settled = new Set();
+  for (const p of now) {
+    const named = p.members.map((m) => m.id).filter((id) => Object.prototype.hasOwnProperty.call(said, id));
+    if (named.length) {
+      settled.add(p);
+      // Two reports of one problem may both be named: they must not say opposite things.
+      const none = named.filter((id) => said[id] === null);
+      const some = named.filter((id) => said[id] !== null);
+      if (none.length && some.length) fail(`same-as.json: ${none[0]} and ${some[0]} are reports of one problem of this run, and one is mapped to null while the other is not`);
+      if (!some.length) { p.repeats_none = true; continue; }
+      const earlier = new Set();
+      for (const id of some) for (const to of [].concat(said[id])) {
+        if (!thenOf.has(to)) fail(`same-as.json: ${id} is mapped to ${to}, which is no issue of this journey in run ${thenRun}`);
+        earlier.add(thenOf.get(to));
+      }
+      for (const q of earlier) pairs.push({ now: p, then: q, alike: null });
+      continue;
+    }
+    let hit = null; let best = { top: 0 };
+    for (const q of then) { const l = likeness(p, q); if (l.top > best.top) { hit = q; best = l; } }
+    if (hit) pairs.push({ now: p, then: hit, alike: round(best.top, 2), by: best.by });
+  }
+  const met = new Set(pairs.map((x) => x.then));
+  for (const q of then.filter((x) => !met.has(x) && serious(x))) {
+    let hit = null; let best = { top: 0 };
+    for (const p of now.filter((x) => !settled.has(x))) { const l = likeness(p, q); if (l.top > best.top) { hit = p; best = l; } }
+    if (hit) pairs.push({ now: hit, then: q, alike: round(best.top, 2), by: best.by, also: true });
+  }
+  const inNow = new Set(pairs.map((x) => x.now)); const inThen = new Set(pairs.map((x) => x.then));
+  return { both: pairs, not_then: now.filter((p) => !inNow.has(p)), not_now: then.filter((q) => !inThen.has(q)) };
+}
+// One journey of this run against the last comparable run that scored it (`runIds`, latest first).
+function againstEarlier(cfg, card, unitId, runIds, said, cardOf) {
+  const thenId = runIds[0];
+  const { card: then, why } = cardOf(thenId);
+  const out = { unit: unitId, run_id: thenId };
+  if (!then) return { ...out, data: null, problems: null, why };
+  // What the earlier run showed: kept in its scorecard, or read from its pages where an older scorecard kept none.
+  const thenShown = (then.shown || {})[unitId] || shownOf(path.join(cfg.home, 'runs', thenId, 'evidence', unitId));
+  out.data = sameData((card.shown || {})[unitId], thenShown);
+  const match = sameProblems(problemsOf(card, unitId), problemsOf(then, unitId), said, thenId);
+  // A serious problem that the run before did not report may still be older than that run: look
+  // further back, unless same-as.json says that it repeats nothing.
+  const older = runIds.slice(1).filter((id) => cardOf(id).card);
+  out.looked_back = older.length;
+  for (const p of match.not_then.filter((x) => serious(x) && !x.repeats_none)) {
+    for (const olderId of older) {
+      const hit = sameProblems([p], problemsOf(cardOf(olderId).card, unitId)).both[0];
+      if (hit) { p.earlier = { run_id: olderId, id: hit.then.id, severity: hit.then.severity, label: hit.then.label, alike: hit.alike }; break; }
+    }
+  }
+  // Kept with the scorecard: each problem by the id of its most serious report, and its words only where
+  // it is serious on either side (the scorecard prints those; the rest are counted, and findings.md
+  // lists every pair in full).
+  const brief = ({ members, label, ...p }, worded) => (worded ? { ...p, label } : { id: p.id, severity: p.severity });
+  out.problems = {
+    both: match.both.map((x) => { const worded = serious(x.now) || serious(x.then); return { now: brief(x.now, worded), then: brief(x.then, worded), alike: x.alike, ...(x.also ? { also: true } : {}) }; }),
+    not_then: match.not_then.map((p) => brief(p, serious(p))), not_now: match.not_now.map((p) => brief(p, serious(p)))
+  };
+  // Every pair in full, for findings.md; not written to scorecard.json.
+  Object.defineProperty(out, 'pairs', { value: match.both, enumerable: false });
+  return out;
+}
+const bySeverity = (list, of = (p) => p.severity) => Object.fromEntries(SEVERITIES.map((s) => [s, list.filter((p) => of(p) === s).length]));
+const shortly = (s, n = 220) => { const t = String(s).replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+const percent = (x) => `${Math.round(x * 100)} %`;
+// The pairs of one comparison read from each side. Every problem of this run that has a pair, with
+// the earlier problems it was paired with, the most serious first (`then` is that one: a problem that
+// repeats a major and a polish note repeats a major). And every earlier problem that has a pair, with
+// the most serious problem of this run it was paired with.
+function sides(both) {
+  const now = new Map(); const then = new Map();
+  for (const x of both) {
+    if (!now.has(x.now.id)) now.set(x.now.id, { p: x.now, thens: [] });
+    now.get(x.now.id).thens.push(x.then);
+    if (!then.has(x.then.id) || moreSerious(x.now, then.get(x.then.id).now) > 0) then.set(x.then.id, { p: x.then, now: x.now });
+  }
+  for (const side of now.values()) { side.thens.sort((a, b) => moreSerious(b, a)); [side.then] = side.thens; }
+  return { now: [...now.values()], then: [...then.values()] };
+}
+
+function renderAgainst(card, title) {
+  const list = (card.against || []).filter((a) => a.problems || a.why);
+  if (!list.length) return [];
+  const runs = [...new Set(list.map((a) => a.run_id))];
+  const many = list.length > 1;
+  const lines = ['', '## Compared with the run before', '',
+    runs.length === 1 ? `This run is compared with run \`${runs[0]}\`: the last comparable run scored before it.` : `Each journey is compared with the last comparable run that scored it: ${list.map((a) => `\`${a.unit}\` with \`${a.run_id}\``).join(', ')}.`, ''];
+  for (const a of list.filter((x) => x.why)) lines.push(`\`${a.unit}\` was not compared: ${a.why}.`, '');
+  const done = list.filter((a) => a.problems);
+  if (!done.length) { lines.pop(); return lines; }
+  // The data first: a change in score means little where the screens showed something else.
+  const told = done.filter((a) => a.data);
+  const screens = told.reduce((n, a) => n + a.data.screens, 0);
+  const other = told.reduce((n, a) => n + a.data.other_data, 0);
+  const least = told.map((a) => ({ unit: a.unit, ...a.data.least })).sort((x, y) => x.in_common - y.in_common)[0];
+  const where = least ? `${many ? `\`${least.unit}\` ` : ''}\`${least.step}\` at \`${least.size}\`, ${percent(least.in_common)}` : '';
+  if (!told.length) lines.push('**The same data?** Not compared: one of the two runs kept no page text, or no screen shows enough numbers to tell by.', '');
+  else if (other) lines.push(`**The same data?** No. On ${other} of ${screens} screens the two runs have under half of their numbers in common (least alike: ${where}). They did not show the same data, so part of any change in score is the data and not the interface.`, '');
+  else lines.push(`**The same data?** Yes, as far as the numbers on the screens tell: on each of ${screens} screens the two runs have half or more of their numbers in common (least alike: ${where}).`, '');
+  const seen = done.map((a) => ({ a, ...sides(a.problems.both) }));
+  const inBoth = seen.flatMap((s) => s.now.map((x) => ({ ...x, unit: s.a.unit })));
+  const wasThen = seen.flatMap((s) => s.then.map((x) => ({ ...x, unit: s.a.unit })));
+  const notThen = done.flatMap((a) => a.problems.not_then.map((p) => ({ ...p, unit: a.unit, older: a.run_id, looked_back: a.looked_back || 0 })));
+  const notNow = done.flatMap((a) => a.problems.not_now.map((p) => ({ ...p, unit: a.unit })));
+  const row = (name, counts) => `| ${name} | ${SEVERITIES.map((s) => counts[s]).join(' | ')} |`;
+  lines.push('**The same problems?** Every run has new reviewers, and each reports what it notices. So a problem not reported now is not proved gone, and a problem not reported then is not proved new. Reports are paired by the words they share, which errs both ways, so the counts are as good as the pairs. `findings.md` lists every pair, the least alike first.', '',
+    `| | ${SEVERITIES.join(' | ')} |`, `|---|${SEVERITIES.map(() => '---').join('|')}|`,
+    row('Reported in both runs (severity now)', bySeverity(inBoth, (x) => x.p.severity)),
+    row('Reported now, not then', bySeverity(notThen)),
+    row('Reported then, not now (severity then)', bySeverity(notNow)), '');
+  const rank = (x) => moreSerious(x.p, x.then);
+  if (inBoth.length) lines.push(`Of the ${inBoth.length} reported in both runs: ${inBoth.filter((x) => rank(x) > 0).length} more serious now, ${inBoth.filter((x) => rank(x) < 0).length} less serious, ${inBoth.filter((x) => rank(x) === 0).length} the same.`, '');
+  const head = (p, unit) => `${(p.roles || []).map(title).join(', ')}${many ? `, \`${unit}\`` : ''}${p.step ? `, \`${p.step}\`` : ''}, \`${p.id}\``;
+  const seriousNow = [...inBoth.filter((x) => serious(x.p)), ...notThen.filter(serious).map((p) => ({ p, thens: [], unit: p.unit }))].sort((a, b) => moreSerious(b.p, a.p));
+  if (seriousNow.length) {
+    lines.push(`### Serious now (${seriousNow.length})`, '');
+    for (const { p, thens, unit } of seriousNow) {
+      lines.push(`- **${p.severity}**, ${head(p, unit)}: ${shortly(p.label)}`);
+      // The id of a run further back is not printed: same-as.json takes ids of the run compared with only.
+      if (thens.length) for (const t of thens) lines.push(`  - Then **${t.severity}**, \`${t.id}\`: ${shortly(t.label)}`);
+      else if (p.earlier) lines.push(`  - Not reported in run \`${p.older}\`. Run \`${p.earlier.run_id}\` reported it as **${p.earlier.severity}**: ${shortly(p.earlier.label)}`);
+      else if (p.repeats_none) lines.push(`  - Not reported in run \`${p.older}\`. \`same-as.json\` says that it repeats nothing reported before.`);
+      else lines.push(`  - Not reported in run \`${p.older}\`${p.looked_back ? `, nor in the ${p.looked_back} comparable run${p.looked_back === 1 ? '' : 's'} before it` : ''}.`);
+    }
+    lines.push('');
+  }
+  const seriousThen = [...wasThen.filter((x) => serious(x.p) && !serious(x.now)), ...notNow.filter(serious).map((p) => ({ p, now: null, unit: p.unit }))].sort((a, b) => moreSerious(b.p, a.p));
+  if (seriousThen.length) {
+    lines.push(`### Serious then, not serious now (${seriousThen.length})`, '');
+    for (const { p, now, unit } of seriousThen) {
+      lines.push(`- **${p.severity}** then, ${head(p, unit)}: ${shortly(p.label)}`);
+      lines.push(now ? `  - Now **${now.severity}**, \`${now.id}\`: ${shortly(now.label)}` : '  - Not reported now.');
+    }
+    lines.push('');
+  }
+  while (lines[lines.length - 1] === '') lines.pop();
+  return lines;
 }
 
 function cmdScore(args) {
@@ -1183,7 +1467,14 @@ function cmdScore(args) {
   const complete = scoredUnits.length === realUnits.length;
   card.complete = complete;
   if (!complete) card.warnings.push(`partial run: ${scoredUnits.length} of ${realUnits.length} journeys were reviewed (${scoredUnits.map((u) => u.id).join(', ')}), so the overall and role scores are those journeys' scores, not the application's`);
-  const comparable = [...ledger.entries].reverse().filter((e) => e.kind === 'score' && e.run_id !== card.run_id && e.rubric_sha === card.rubric_sha && e.config_sha === card.config_sha);
+  // What this run is compared with: the runs first scored before it, the latest first, each by its
+  // last line (a --rescore replaces the line before it). So an older run that is scored again is not
+  // compared with the runs that came after it, and an earlier run counts as it was last corrected.
+  const firstAt = new Map(); const lastOf = new Map();
+  ledger.entries.filter((e) => e.kind === 'score').forEach((e, i) => { if (!firstAt.has(e.run_id)) firstAt.set(e.run_id, i); lastOf.set(e.run_id, e); });
+  const mineAt = firstAt.has(card.run_id) ? firstAt.get(card.run_id) : Infinity;
+  const comparable = [...firstAt.entries()].filter(([id, at]) => id !== card.run_id && at < mineAt).sort((a, b) => b[1] - a[1]).map(([id]) => lastOf.get(id))
+    .filter((e) => e.rubric_sha === card.rubric_sha && e.config_sha === card.config_sha);
   const previous = complete ? comparable.find((e) => e.complete !== false) || null : null;
   const previousUnits = {};
   for (const u of scoredUnits) {
@@ -1194,6 +1485,45 @@ function cmdScore(args) {
   // break comparison (the file grows by appending), but the scorecard says when it happened.
   const before = comparable[0];
   if (before && (before.decisions_sha || null) !== ((card.decisions || {}).sha || null)) card.warnings.push(`the design decisions handed to the specialists changed since run ${before.run_id} (${before.decisions_sha || 'none'} -> ${(card.decisions || {}).sha || 'none'}); part of any change in score may come from that`);
+  // What each screen of this run showed, kept with the scorecard so that a later run can be compared
+  // with this one without its evidence.
+  // A run scored again after evidence was cleared away keeps, screen by screen, the samples its
+  // scorecard already holds: a page that is still there is read, a page that is gone keeps its sample.
+  let keptShown = {};
+  try { keptShown = readJson(path.join(run.dir, 'scorecard.json')).shown || {}; } catch (_) { /* not scored before, or its scorecard cannot be read */ }
+  card.shown = {};
+  for (const u of scoredUnits) {
+    const shown = { ...(keptShown[u.id] || {}), ...shownOf(cfg.evidenceDir(run, cfg.units.find((x) => x.id === u.id))) };
+    if (Object.keys(shown).length) card.shown[u.id] = shown;
+  }
+  // Each journey against the last comparable run that scored it: the same data, the same problems?
+  const said = readSaid(path.join(run.dir, 'same-as.json'), new Set(card.issues.map((f) => f.id)));
+  // An earlier scorecard that is missing or damaged is no reason not to score this run: that run is
+  // then not compared with, and the scorecard says why.
+  const cards = new Map();
+  const cardOf = (runId) => {
+    if (!cards.has(runId)) {
+      const file = path.join(cfg.home, 'runs', runId, 'scorecard.json');
+      let earlier = null; let why = `run ${runId} has no scorecard.json in this review home`;
+      if (fs.existsSync(file)) {
+        try { earlier = readJson(file); } catch (_) { earlier = null; }
+        if (!earlier || typeof earlier !== 'object' || Array.isArray(earlier)) { earlier = null; why = `the scorecard.json of run ${runId} cannot be read`; }
+      }
+      cards.set(runId, { card: earlier, why });
+    }
+    return cards.get(runId);
+  };
+  card.against = [];
+  for (const u of scoredUnits) {
+    const runIds = [...new Set(comparable.filter((e) => (e.unit_scores || []).some((x) => x.id === u.id && x.overall !== null)).map((e) => e.run_id))];
+    if (runIds.length) card.against.push(againstEarlier(cfg, card, u.id, runIds, said, cardOf));
+  }
+  const moved = card.against.filter((a) => a.data && a.data.other_data);
+  if (moved.length) card.warnings.push(`other data than in the run compared with (${moved.map((a) => `${a.unit}: ${a.data.other_data} of ${a.data.screens} screens`).join('; ')}): the two captures of those screens have under half of their numbers in common, so part of any change in score is the data and not the interface; capture every run from the same known data (a seed or a fixture)`);
+  // A confirming run is the one that settles a result, and with one reviewer to a role it settles less
+  // than its name says. A screening run is known to be one reviewer's reading.
+  const alone = scoredUnits.filter((u) => Object.values(u.roles).some((r) => r.score !== null && r.judges === 1)).map((u) => u.id);
+  if (alone.length && card.mode === 'confirm') card.warnings.push(`one reviewer to a role (${alone.join(', ')}): whether a second reviewer would agree is not measured, and one reviewer's grading of one issue decides whether a role counts 74 at most (a major stands) or 75 and more; a change of under ${CONTESTED_SPREAD} points against a run that also had one reviewer is within what two reviewers of the same screens may differ by`);
   writeJson(path.join(run.dir, 'scorecard.json'), card);
   fs.writeFileSync(path.join(run.dir, 'scorecard.md'), renderScorecard(card, cfg, rubric, previous, previousUnits));
   fs.writeFileSync(path.join(run.dir, 'findings.md'), renderFindings(card, rubric));
@@ -1228,6 +1558,12 @@ function cmdScore(args) {
     previous: previous ? { run_id: previous.run_id, overall_score: previous.overall_score } : null,
     contested: card.contested, capped: card.capped, rebased: card.rebased, second_looks: card.second_looks.map(({ id, reported, outcome, severity }) => ({ id, reported, outcome, severity })), unchecked: card.unchecked,
     sensitivity: card.sensitivity, problem_counts: card.problem_counts,
+    // Against the run before, in short; the scorecard lists the serious problems on each side.
+    against: card.against.map((a) => (a.problems ? {
+      unit: a.unit, run_id: a.run_id, screens_with_other_data: a.data ? `${a.data.other_data} of ${a.data.screens}` : 'not compared',
+      reported_in_both: sides(a.problems.both).now.length, more_serious_now: sides(a.problems.both).now.filter((x) => moreSerious(x.p, x.then) > 0).length,
+      reported_now_not_then: bySeverity(a.problems.not_then), reported_then_not_now: bySeverity(a.problems.not_now)
+    } : { unit: a.unit, run_id: a.run_id, not_compared: a.why })),
     warnings: card.warnings, scorecard: path.join(run.dir, 'scorecard.md'), ledger: ledgerNote
   }, null, 2));
 }
@@ -1411,9 +1747,13 @@ const MEASURES = {
     ['keyboard stops covered by something else', (k) => count(at(k, 'summary.focus_covered_by_something_else'))]
   ],
   motion: [
-    ['things that still move when reduced motion is asked for', (m) => count(at(m, 'with_reduced_motion.elements_that_can_still_move'))]
+    ['things that still move when reduced motion is asked for', (m) => count(at(m, 'with_reduced_motion.elements_that_can_still_move'))],
+    // The browser's own score for what moved with no input after the screen was drawn. A third entry is
+    // the least change that counts: this one is a fraction, and a small one comes and goes by itself.
+    ['layout shift with no input', (m) => count(at(m, 'layout_shift.unexpected.total')), SHIFT_LEAST]
   ]
 };
+const LEAST_CHANGE = Object.fromEntries(Object.values(MEASURES).flat().filter((x) => x[2]).map(([what, , least]) => [what, least]));
 function measuresOf(evidenceDir) {
   const out = new Map();
   for (const [kind, list] of Object.entries(MEASURES)) {
@@ -1446,8 +1786,8 @@ function cmdRegress(args) {
   const earlier = against ? [against.dir]
     : fs.readdirSync(runsDir).map((d) => path.join(runsDir, d)).filter((d) => d !== run.dir && fs.existsSync(path.join(d, 'run.json')) && born(d) < born(run.dir)).sort((a, b) => born(b) - born(a));
   const out = {
-    how_to_read: 'Each entry under "regressions" is something the capture counted that is higher than in the earlier capture of the same journey, step and screen size. A rise is a reason to look at that screen and put it right before any reviewer is started; it is not a verdict, and a rise that is intended can be left. "fixed" lists what went down.',
-    against: {}, regressions: [], fixed: [], not_compared: []
+    how_to_read: `Each entry under "regressions" is something the capture counted that is higher than in the earlier capture of the same journey, step and screen size. A rise is a reason to look at that screen and put it right before any reviewer is started; it is not a verdict, and a rise that is intended can be left. "fixed" lists what went down. "layout shift with no input" is the browser's score for what moved by itself after the screen was drawn; a change under ${SHIFT_LEAST} is not listed. "other_data" lists the screens whose two captures have under half of their numbers in common, counted against the capture that shows fewer (so a column added or removed is not other data): the two captures did not show the same data there, so a count that rose or fell on such a screen may be the data, and so may a change in the reviewers' scores. It is not a regression.`,
+    against: {}, regressions: [], fixed: [], other_data: [], not_compared: []
   };
   for (const unit of cfg.units.filter((u) => !u.control && (!only || u.id === only))) {
     const now = measuresOf(path.join(run.dir, 'evidence', unit.id));
@@ -1462,9 +1802,13 @@ function cmdRegress(args) {
       if (!old) { out.not_compared.push({ unit: unit.id, step, size, why: 'not in the earlier capture' }); continue; }
       for (const [what, after] of Object.entries(values)) {
         if (old[what] === undefined || old[what] === after) continue;
+        // Rounded first: 0.06 - 0.01 is a hair under 0.05 as a computer holds it, and is a change of 0.05.
+        if (round(Math.abs(after - old[what]), 3) < (LEAST_CHANGE[what] || 0)) continue;
         (after > old[what] ? out.regressions : out.fixed).push({ unit: unit.id, step, size, what, before: old[what], after });
       }
     }
+    const data = sameData(shownOf(path.join(run.dir, 'evidence', unit.id)), shownOf(path.join(prevDir, 'evidence', unit.id)));
+    for (const x of (data && data.which) || []) out.other_data.push({ unit: unit.id, ...x });
   }
   console.log(JSON.stringify(out, null, 2));
   if (out.regressions.length) process.exitCode = 2;
@@ -2182,4 +2526,4 @@ if (require.main === module) {
 }
 
 // The roles and their evidence are read when asked for: they are the set's once a config names one.
-module.exports = { get ROLES() { return ROLES; }, get SPECIALISTS() { return SPECIALISTS; }, get EVIDENCE_KINDS() { return EVIDENCE_KINDS; }, REBASE, disagree, reviewerResult, validateVerdict, numberedDecisions, groupFindings, joinPoints, validateSpecialist, validateUser, loadRubric, loadConfig, loadRun, loadStudy, candidateRun, studyScreens, validateComparison, expectedScreens, spawnPrompt, CAP, FINISHED_CAP, OUTCOME_SEVERITY, SEVERITY_WEIGHT };
+module.exports = { get ROLES() { return ROLES; }, get SPECIALISTS() { return SPECIALISTS; }, get EVIDENCE_KINDS() { return EVIDENCE_KINDS; }, REBASE, disagree, reviewerResult, validateVerdict, numberedDecisions, groupFindings, shownBy, inCommon, sameData, problemsOf, sameProblems, sides, joinPoints, validateSpecialist, validateUser, loadRubric, loadConfig, loadRun, loadStudy, candidateRun, studyScreens, validateComparison, expectedScreens, spawnPrompt, CAP, FINISHED_CAP, OUTCOME_SEVERITY, SEVERITY_WEIGHT };

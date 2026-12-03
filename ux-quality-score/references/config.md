@@ -2,7 +2,8 @@
 
 Contents: 1. Review home. 2. config.json. 3. Designing journeys. 4. Personas. 5. Control units.
 6. Evidence layout, who is handed what, comparing two captures. 7. What a reviewer folder contains,
-including a second look. 8. Scoring arithmetic. 9. Ledger and progress. 10. Run directory.
+including a second look. 8. Scoring arithmetic, and what is read between two runs. 9. Ledger and
+progress. 10. Run directory.
 11. Capture plan, the probe pass and what the probes cannot show. 12. Reviewer sets. 13. Layout
 studies.
 
@@ -318,10 +319,20 @@ alternative, pictures that did not load, are drawn larger than their file or are
 typefaces the page brings that are not drawn, the number of looks of button, text below the required contrast, text under 12 px, text that was never filled in, links that lead
 nowhere, skipped heading levels, a missing or
 repeated top-level heading, a missing main landmark, dialogs larger than the screen; keyboard stops
-that show no focus, controls the keyboard never reached, stops covered by something else; and things
-that can still move when reduced motion is asked for. It exits with code 2 when anything rose. A rise
-is a reason to look, not a verdict: a screen that gained a table gained cells to count. It never
-compares with a newer run, and uses no reviewer.
+that show no focus, controls the keyboard never reached, stops covered by something else; things
+that can still move when reduced motion is asked for; and the layout shift with no input
+(`layout_shift.unexpected.total` in `motion/`: the browser's score for what moved by itself after the
+screen was drawn). That last one is a fraction, not a count: a change of less than 0.05 is listed
+neither as a rise nor as a fall, because that much comes and goes with the timing of a capture. It
+exits with code 2 when anything rose. A rise is a reason to look, not a verdict: a screen that gained
+a table gained cells to count. It never compares with a newer run, and uses no reviewer.
+
+Under `other_data` it also lists each screen whose two captures have under half of their numbers in
+common (section 8, "Between two runs"). That is no regression and does not change the exit code. It
+says that the two captures did not show the same data: a count that rose or fell on such a screen may
+be the data, and so may a change in what the reviewers score next. `regress` compares with the latest
+earlier capture and `score` with the last run that was scored. Where a run was captured and never
+scored, those are two different runs, and the two checks may answer differently.
 
 ## 7. What a reviewer folder contains
 
@@ -414,6 +425,90 @@ sum, over the journeys where the problem appears, of journey weight x the share 
 reviewers there who reported it. Equal priorities are ordered by the number of reports. The suggested
 fix is the first a reviewer offered.
 
+**Between two runs.** A score moves between two runs for three reasons that the number cannot tell
+apart: the interface changed, the screens showed other data, or new reviewers noticed and graded
+other things. `score` reads the second and the third from the files. It compares each journey with
+the last comparable run that scored it and was scored before it, and writes what it finds into the
+scorecard ("Compared with the run before") and into `scorecard.json` (`against`). No score depends on
+any of it.
+
+*The same data?* In a screen's page text, every word of two characters or more with a digit in it
+is taken as data: a count, an amount, a time, an identifier. A single digit is not. The other words
+are mostly the product's own, and a fix may change them. For each screen, `scorecard.json` keeps
+under `shown` how many such numbers the screen showed and a sample of up to 512 of them. The sample
+is the lowest of their hashes, so it is drawn the same way from every capture, and two runs can be
+compared without their evidence.
+
+What two captures of a screen have in common is counted against the capture that shows fewer
+numbers: the share of its numbers that the other capture shows too. So a screen that gained or lost
+a column of the same data still shows the same data. With half or more in common the two captures
+showed the same data. Under half, the screen counts as showing other data. When any screen showed
+other data, the scorecard says how many did and `score` warns: part of the change in score is then
+the data and not the interface.
+
+The share is exact while neither capture has more than 512 numbers. Beyond that, the two samples are
+compared as far as both reach, and the share is an estimate from that part. A screen is not judged
+in two cases: either capture has fewer than 20 numbers, or the part that both samples reach holds
+fewer than 20 of the smaller capture's numbers. The second happens when one capture has many times
+the numbers of the other.
+
+This reads numbers, not meaning. A fix that changes how the same numbers are written (a new time
+format, a new unit) reads as other data: say so in the run's `notes.md` when it happens. A run scored
+before samples were kept has none; its page text is read instead where it is still there. A run
+scored again after evidence was cleared away keeps, screen by screen, the samples that its scorecard
+already holds.
+
+*The same problems?* Each problem of this run is paired with the problem of the earlier run whose
+reports are most like its own. The likeness and the thresholds are those of "Problems and reports",
+measured over the reports of both runs together. There is one allowance. A report filed under no
+step is about the whole journey, so against a report filed under any step it needs only the
+same-step threshold.
+
+One report may repeat two earlier problems. So an earlier major or blocker that no problem of this
+run chose is then paired with the problem of this run most like it, where one is like enough. A
+lesser earlier problem is not: it stays as it is. A problem with no pair was reported now and not
+then. An earlier problem with no pair was reported then and not now. For a major or blocker reported
+now and not then, the earlier comparable runs are searched in turn, latest first, and the scorecard
+names the latest one that reported it.
+
+The scorecard counts the three groups by severity. It lists every problem that is a major or a
+blocker on either side, beside what the other run said of it, each with the id of its report. A
+problem that repeats several earlier ones is set beside each, the most serious first, and counts as
+repeating that one. `findings.md` lists every pair, the least alike first, with the likeness from 0
+to 1 and the two reports it was measured between.
+
+Read that comparison for what it can show. Every run's reviewers are new, and each reports what it
+notices: "not reported now" does not prove a problem gone, and "not reported then" does not prove it
+new. The pairing goes by shared words, so it errs both ways: two reports of one problem in very
+different words are not paired, and two problems told in similar words are. The counts are as good as
+the pairs, and among minor and polish problems a good share of the least alike pairs may be wrong.
+
+To correct a pair, write `runs/<id>/same-as.json`: an object whose keys are issue ids of this run.
+The value is the issue id of the earlier run that the issue repeats, a list of such ids when it
+repeats several, or `null` when it repeats nothing reported before:
+`{ "pay.content1.i1": "pay.content1.i3", "pay.user1.s2.t1": ["pay.user1.s2.t1", "pay.user1.s3.t2"], "pay.visual1.i2": null }`.
+Then score again with `--rescore --no-ledger`. A problem named there is paired as the file says and
+with nothing else, and `null` also ends the search of the runs further back.
+
+Issue ids repeat from run to run. A value is always an id of the run that the section's first line
+names: the scorecard and `findings.md` print those ids in backticks, beside "Then". A run further
+back cannot be named in the file, and its line on the scorecard prints no id.
+
+The file is refused in four cases:
+
+- it is not such an object;
+- a key is no issue of this run;
+- a value is no issue of that journey in the run compared with;
+- two reports of one problem say opposite things.
+
+*One reviewer to a role.* Where a role's score is one reviewer's (a screening run, or `judges: 1`),
+the scorecard says so under the overall score, and a confirming run with one reviewer to a role
+carries a warning. In the journeys table, a role's change against a run that also had one reviewer
+for it is marked `*` when it is under 25 points. Two reviewers of the same screens may differ by that
+much and still count as agreeing ("Agreement" above), so the change alone does not show that the
+interface got better or worse. The roles table carries the mark only where one journey made the
+role's score in both runs; with more journeys that score is a mean of several reviewers.
+
 ## 9. Ledger
 
 `ledger.jsonl` has one JSON object per line, one per scored run:
@@ -436,8 +531,10 @@ evidence each role is handed, section 6), so a change to any of them starts a ne
 are comparable when both `rubric_sha` and `config_sha` match. `decisions_sha` is recorded beside them
 but breaks nothing: the decisions file grows as the project decides things. When it differs from the
 line a run is compared with, `score` adds a warning, since part of the change may be the decision and
-not the interface. `score` reports the change against the latest comparable line that covered every
-journey, and each journey's change against the last line that scored it; `trend` shows where a series
+not the interface. `score` reports the change against the latest comparable run that covered every
+journey, and each journey's change against the last run that scored it. Only runs first scored
+before this run count, each by its last line. So an older run that is scored again is not compared
+with the runs that came after it, and an earlier run counts as it was last corrected. `trend` shows where a series
 breaks and why. `progress --target N` (required: the target the user chose; there is no default) reads the current series and reports each journey as at target,
 below target (with the roles below target and the roles whose reviewers disagree), stalled (two
 rounds in a row gaining under 2 points overall; it waits until no other journey is open) or not
@@ -467,12 +564,18 @@ runs/<run-id>/
   checks/<issue-id>.json   the verdict of each second look
   capture-notes.json  what the capture hid as not part of the product, and probes that failed (written by capture.cjs)
   clusters.json       optional: corrects the grouping of reports into problems
+  same-as.json        optional: corrects which problems of the earlier run this run's problems repeat (section 8)
   notes.md            optional: your own remarks for the user
   scorecard.json, scorecard.md, findings.md
 ```
 
 A run is tied to the rubrics and config it was opened with. If either changes, `score` refuses and a
 new run is needed.
+
+Besides the scores, the fix order and every issue, `scorecard.json` holds a sample of what each screen
+showed (`shown`) and the comparison with the earlier run (`against`: the data, and the problems
+reported in both runs, now only and then only). `score` compares the next run with this file, so it
+is committed. `regress` compares evidence with evidence, and needs both captures on the machine.
 
 ## 11. Capture plan
 
