@@ -29,7 +29,7 @@ Before ANY Red Team pass, the Blue Team draft ! produce every SPEC section of `.
 | 2 | API & Wire Contracts (§5) | Core Architect | Strict types, paths, statuses, params, headers, pagination, error schemas per `systems-standards.md` | `openapi.yaml` (http) · `cli.json` (cli) · `api.d.ts` (library) |
 | 2b | State Machines (§4) | Core Architect | ∀ lifecycle entity: states, triggers, guards, targets, actions, illegal-transition error, terminal retention | `statecharts.json` |
 | 3 | Data & Persistence (§6) | Data Specialist | Pinned engine, column types, keys, nullability, unique indices, ON DELETE rules, OCC `version`, retention | `schema.sql` · `storage.schema.json` |
-| 4 | Auth & Authorization (§3) | Security Auditor | Mechanism, token TTL, header, permission matrix including denials | openapi `securitySchemes` | SPEC |
+| 4 | Auth & Authorization (§3) | Security Auditor | Mechanism, token TTL, header, permission matrix including denials; another principal's resource → 404, 403 or visible, per resource; the two test principals and how a build accepts their credentials (`oracle.config.json#principals`) | openapi `securitySchemes` | SPEC |
 | 5 | LLM/AI Configuration | AI/MLOps Engineer | Provider, model, temperature, token limits, prompt location, fallbacks, cost guardrails — or `N/A — reason` | SPEC §12 config schema |
 | 6 | Frontend Component Hierarchy (§14) | UX/UI Lead | Named components (↔ DESIGN.md keys ↔ `data-testid`), state management, layout, copy table | SPEC + `DESIGN.md` |
 | 7 | Infrastructure & Configuration (§12) | Core Architect | Env var table (key, required, format, default), ports, volumes, build/deploy target | SPEC §12 |
@@ -37,7 +37,7 @@ Before ANY Red Team pass, the Blue Team draft ! produce every SPEC section of `.
 | 9 | Cross-Section Consistency | Reconciler | Field names, types, ports, env vars identical across SPEC and every contract | `sdd.cjs check --contracts` clean |
 | 10 | Visual Design (UI) | UX/UI Lead | Palette, typography, spacing, motion — from user direction | `DESIGN.md` |
 | 11 | Invariants (§8) | Data Specialist | ∀ business rule that must never break, as `- **Vn:**` bullets | SPEC §8 |
-| 12 | Equivalence Boundary (§9) | Reconciler | Observable surfaces, declared degrees of freedom, internal freedoms | SPEC §9 (→ `variablePaths`) |
+| 12 | Equivalence Boundary (§9) | Reconciler | Observable surfaces, declared degrees of freedom, internal freedoms | SPEC §9 (→ `variablePaths`; UI: `uiVariableText`) |
 | 13 | Observable Environment (§10) | Core Architect | Runtime, DB engine/version, collation, TZ, PRNG | SPEC §10 |
 
 ## Type Adapters

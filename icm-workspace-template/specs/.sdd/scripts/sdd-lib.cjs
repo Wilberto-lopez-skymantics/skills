@@ -42,6 +42,7 @@ function projectPaths(root) {
     logs: path.join(specs, 'logs'),
     oracleLogs: path.join(specs, 'logs', 'oracle'),
     transitions: path.join(specs, 'logs', 'transitions.jsonl'),
+    activity: path.join(specs, 'logs', 'activity.jsonl'),
     spec: path.join(specs, 'SPEC.md'),
     design: path.join(specs, 'DESIGN.md'),
     decisionLog: path.join(specs, 'DECISION_LOG.md'),
@@ -52,6 +53,30 @@ function projectPaths(root) {
 
 function rel(root, file) {
   return path.relative(root, file).split(path.sep).join('/');
+}
+
+/** A path as the file system has it: the nearest part of it that exists by its real name (case and links resolved), and the rest as written. */
+function realPath(file) {
+  let cur = path.resolve(file);
+  const rest = [];
+  while (!fs.existsSync(cur)) {
+    const up = path.dirname(cur);
+    if (up === cur) break;
+    rest.unshift(path.basename(cur));
+    cur = up;
+  }
+  try { cur = fs.realpathSync.native(cur); } catch { /* as written */ }
+  return path.join(cur, ...rest);
+}
+
+/**
+ * Whether `inner` is `outer` or lies under it, as the file system sees the two: `specs/Fixtures/x` is inside
+ * `specs/fixtures` wherever the case of a letter does not tell two names apart, and so is a link into it.
+ */
+function isInside(outer, inner) {
+  const [a, b] = [realPath(outer), realPath(inner)];
+  const same = process.platform === 'win32' || process.platform === 'darwin' ? s => s.toLowerCase() : s => s;
+  return same(b) === same(a) || same(b).startsWith(same(a.endsWith(path.sep) ? a : a + path.sep));
 }
 
 // ========== CLI args ==========
@@ -84,6 +109,50 @@ function readJson(file) {
 function writeJson(file, data) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(data, null, 2) + '\n');
+}
+
+/**
+ * The tools' diary, specs/logs/activity.jsonl: one line per report a tool writes. Which command, on what, how many
+ * cases, how many of them not green, and how long the command had run when it wrote the report. `sdd.cjs metrics`
+ * adds the lines up per stage. For the reader: no gate reads it, and a line that cannot be written fails nothing.
+ */
+function logActivity(p, tool, cmd, fields = {}) {
+  try {
+    fs.mkdirSync(path.dirname(p.activity), { recursive: true });
+    fs.appendFileSync(p.activity, JSON.stringify({ ts: new Date().toISOString(), tool, cmd, ms: Math.round(process.uptime() * 1000), ...fields }) + '\n');
+  } catch { /* a diary never fails the command it describes */ }
+}
+
+/** The lines of that diary, oldest first. A line that cannot be read is left out. */
+function readActivity(p) {
+  let text = '';
+  try { text = fs.readFileSync(p.activity, 'utf8'); } catch { return []; }
+  return text.split('\n').filter(Boolean).flatMap(l => {
+    try { const a = JSON.parse(l); return isPlainObject(a) && typeof a.ts === 'string' && typeof a.cmd === 'string' ? [a] : []; } catch { return []; }
+  });
+}
+
+/** A span of time in its two largest units: 42s, 12m 5s, 1h 12m, 2d 3h. '·' where there is none to give. */
+function span(ms) {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '·';
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return s % 60 ? `${m}m ${s % 60}s` : `${m}m`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return m % 60 ? `${h}h ${m % 60}m` : `${h}h`;
+  const d = Math.floor(h / 24);
+  return h % 24 ? `${d}d ${h % 24}h` : `${d}d`;
+}
+
+/**
+ * The time a run of the oracle took: as `span` says it from a minute on (7m 42s), and below that with what tells two
+ * short runs apart (0.21s, 29.1s). '·' where there is none to give.
+ */
+function runTime(ms) {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '·';
+  if (ms < 9995) return `${(ms / 1000).toFixed(2)}s`;
+  return ms < 59500 ? `${(ms / 1000).toFixed(1)}s` : span(ms);
 }
 
 function jsonType(v) {
@@ -220,6 +289,9 @@ const TYPE_PATTERNS = {
   email: /^[^@\s]+@[^@\s]+\.[^@\s]+$/,
   uri: /^[a-zA-Z][a-zA-Z0-9+.-]*:\S+$/,
 };
+/** The types an identifier can have, most specific first, and how each is written inside a $regex (oracle-standard.md §Matching). */
+const ID_TYPES = ['uuidv7', 'uuidv4', 'uuid'];
+const idPattern = type => TYPE_PATTERNS[type].source.slice(1, -1);
 const JSON_TYPES = ['string', 'number', 'integer', 'boolean', 'null', 'array', 'object'];
 const MATCHER_KEYS = ['$type', '$regex', '$any', '$oneOf', '$absent', '$eq'];
 // Matchers that declare a value as a permitted degree of freedom (masked in `oracle diff`).
@@ -256,7 +328,8 @@ function lintMatchers(value, at, errs) {
       errs.push(`${at}: unknown $type "${value.$type}" (allowed: ${[...JSON_TYPES, ...Object.keys(TYPE_PATTERNS)].join(', ')})`);
     }
     if (value.$regex !== undefined) {
-      try { new RegExp(value.$regex, 'u'); } catch (e) { errs.push(`${at}: invalid $regex: ${e.message}`); }
+      // A {{template}} is rendered, and escaped, before the pattern is used: it is text, not pattern syntax.
+      try { new RegExp(String(value.$regex).replace(/\{\{\s*[^{}]+?\s*\}\}/g, 'x'), 'u'); } catch (e) { errs.push(`${at}: invalid $regex: ${e.message}`); }
     }
     if (value.$oneOf !== undefined) {
       if (!Array.isArray(value.$oneOf) || value.$oneOf.length < 2) errs.push(`${at}: $oneOf needs an array of >= 2 alternatives`);
@@ -269,6 +342,115 @@ function lintMatchers(value, at, errs) {
   for (const [k, v] of Object.entries(value)) lintMatchers(v, `${at}.${k}`, errs);
 }
 
+/**
+ * The integer a JSON number is, as plain digits write it (profile SER-15: an optional minus sign and digits), or
+ * null: a number with a fraction, or one outside ±(2^53−1) (SER-13), which has no form to be held to. Read from
+ * the text digit by digit: 1.0000000000000000001 is no integer, though a double reads it as 1.
+ */
+function plainInteger(token) {
+  const m = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(token);
+  if (!m) return null;
+  const exponent = Number(m[4] || 0);
+  if (Math.abs(exponent) > 400) return null;
+  let digits = m[2] + (m[3] || '');
+  let scale = (m[3] || '').length - exponent; // the value is `digits` over ten to the power of `scale`
+  if (scale < 0) { digits += '0'.repeat(-scale); scale = 0; }
+  if (scale > digits.length) digits = '0'.repeat(scale - digits.length) + digits;
+  if (/[1-9]/.test(digits.slice(digits.length - scale))) return null;
+  const whole = digits.slice(0, digits.length - scale).replace(/^0+(?=\d)/, '') || '0';
+  if (whole.length > 16 || !Number.isSafeInteger(Number(whole))) return null;
+  return whole === '0' ? '0' : m[1] + whole;
+}
+
+/**
+ * The integers of a JSON text that are not written in plain digits (SER-15): { <place>: <the number as written> },
+ * or null where there is none. A place is the path below the root as `matchJson` and `oracle diff` write one
+ * (`.items[0].count`; `` where the text is one number). `text` is JSON that `JSON.parse` has read: this reads no
+ * value, it finds where each number stands.
+ */
+function integersNotPlain(text) {
+  const found = {};
+  const end = text.length;
+  let i = 0;
+  let shared = false;
+  const blank = () => { while (i < end && (text[i] === ' ' || text[i] === '\n' || text[i] === '\r' || text[i] === '\t')) i++; };
+  const string = () => {
+    const from = i++;
+    while (i < end && text[i] !== '"') i += text[i] === '\\' ? 2 : 1;
+    return text.slice(from, ++i);
+  };
+  const under = at => { for (const k of Object.keys(found)) if (k === at || k.startsWith(`${at}.`) || k.startsWith(`${at}[`)) delete found[k]; };
+  const value = at => {
+    blank();
+    const ch = text[i];
+    if (ch === '{' || ch === '[') {
+      const close = ch === '{' ? '}' : ']';
+      const seen = new Set();
+      i++;
+      for (let n = 0; i < end; n++) {
+        blank();
+        if (text[i] === close) break; // an empty object or array
+        let place = `${at}[${n}]`;
+        if (ch === '{') {
+          const name = JSON.parse(string());
+          if (name.includes('.') || name.includes('[')) shared = true;
+          place = `${at}.${name}`;
+          blank();
+          i++; // the colon
+          // A name given twice: the last one is the member, as JSON.parse reads it.
+          if (seen.has(place)) under(place);
+          seen.add(place);
+        }
+        value(place);
+        blank();
+        if (text[i] !== ',') break;
+        i++;
+      }
+      i++; // the closing bracket
+      return;
+    }
+    if (ch === '"') { string(); return; }
+    if (ch === '-' || (ch >= '0' && ch <= '9')) {
+      const from = i;
+      while (i < end && '+-.eE0123456789'.includes(text[i])) i++;
+      const token = text.slice(from, i);
+      const plain = plainInteger(token);
+      if (plain !== null && plain !== token) found[at] = token;
+      return;
+    }
+    while (i < end && text[i] >= 'a' && text[i] <= 'z') i++; // true, false, null
+  };
+  value('');
+  if (shared && Object.keys(found).length) {
+    // A member name with a dot or a bracket in it can write the path of another place ("a.b" beside "a": {"b"}).
+    // A path that two values of the text share says nothing of either: it is left out.
+    const times = new Map();
+    const walk = (v, at) => {
+      times.set(at, (times.get(at) || 0) + 1);
+      if (Array.isArray(v)) v.forEach((x, n) => walk(x, `${at}[${n}]`));
+      else if (v !== null && typeof v === 'object') for (const k of Object.keys(v)) walk(v[k], `${at}.${k}`);
+    };
+    walk(JSON.parse(text), '');
+    for (const k of Object.keys(found)) if (times.get(k) !== 1) delete found[k];
+  }
+  return Object.keys(found).length ? found : null;
+}
+
+/**
+ * What a step that holds a number says of how the response wrote it (SER-15): a failure where `opts.written`
+ * ({ <path>: <the number as written> }, by the paths this comparison writes) has it as an integer not in plain
+ * digits. `deep`: every number below `at` as well (a literal that encloses them).
+ */
+function notPlain(opts, at, out, deep = false) {
+  const written = opts && opts.written;
+  if (!written) return;
+  const places = deep ? Object.keys(written).filter(k => k === at || k.startsWith(`${at}.`) || k.startsWith(`${at}[`)) : [at];
+  for (const place of places) {
+    if (!Object.prototype.hasOwnProperty.call(written, place)) continue;
+    out.push({ path: place, reason: `an integer written ${written[place]}, not in plain digits (SER-15)`, expected: Number(plainInteger(written[place])), written: written[place] });
+  }
+}
+
 function typeMatches(t, v) {
   if (t === 'integer') return Number.isInteger(v);
   if (JSON_TYPES.includes(t)) return jsonType(v) === t;
@@ -277,6 +459,7 @@ function typeMatches(t, v) {
 }
 
 function applyMatcher(m, actual, at, out, opts = { mode: 'exact' }) {
+  const before = out.length;
   // Object properties and headers handle $absent before reaching here, so a value exists at this point.
   if (m.$absent) out.push({ path: at, reason: 'expected to be absent', actual });
   if ('$eq' in m && !deepEqual(m.$eq, actual)) out.push({ path: at, reason: 'value mismatch', expected: m.$eq, actual });
@@ -284,9 +467,15 @@ function applyMatcher(m, actual, at, out, opts = { mode: 'exact' }) {
   if (m.$regex !== undefined && (typeof actual !== 'string' || !new RegExp(m.$regex, 'u').test(actual))) {
     out.push({ path: at, reason: `expected to match /${m.$regex}/`, actual });
   }
-  if (m.$oneOf !== undefined && !m.$oneOf.some(alt => matchJson(alt, actual, opts).length === 0)) {
-    out.push({ path: at, reason: 'matches none of $oneOf', expected: m.$oneOf, actual });
+  if (m.$oneOf !== undefined && !m.$oneOf.some(alt => matchJson(alt, actual, opts, at).length === 0)) {
+    // An alternative that the value meets, and only the way a number is written does not: that is what is wrong.
+    const byValue = opts.written ? m.$oneOf.find(alt => matchJson(alt, actual, { ...opts, written: null }, at).length === 0) : undefined;
+    if (byValue !== undefined) matchJson(byValue, actual, opts, at, out);
+    else out.push({ path: at, reason: 'matches none of $oneOf', expected: m.$oneOf, actual });
   }
+  // A matcher that holds a number holds it to how an integer is written (SER-15): $eq with all it encloses, $type
+  // where it names a number. $any holds nothing; a $oneOf holds what its alternatives hold.
+  if (out.length === before && ('$eq' in m || (typeof actual === 'number' && (m.$type === 'integer' || m.$type === 'number')))) notPlain(opts, at, out, '$eq' in m);
 }
 
 /**
@@ -327,6 +516,7 @@ function matchJson(expected, actual, opts, at = '$', out = []) {
     return out;
   }
   if (expected !== actual) out.push({ path: at, reason: 'value mismatch', expected, actual });
+  else if (typeof actual === 'number') notPlain(opts, at, out);
   return out;
 }
 
@@ -378,14 +568,34 @@ function resolveToken(tok, vars, gen) {
   }
   if (tok.startsWith('$env:')) {
     const name = tok.slice(5);
-    if (process.env[name] === undefined) throw new Error(`environment variable ${name} is not set`);
-    return process.env[name];
+    // The environment of the target a request goes to, where the oracle gives one (targets.<name>.env over the
+    // environment of the command): a credential may differ from build to build.
+    // The process environment last: a target's is a copy of it, and on Windows only the original is read whatever the letter case of a name.
+    const env = (gen && gen.env) || process.env;
+    const value = env[name] !== undefined ? env[name] : process.env[name];
+    if (value === undefined) throw new Error(`environment variable ${name} is not set`);
+    // Remembered by its value, out of whatever is written of the generator: what is printed of a request names it (hideEnv).
+    if (gen) {
+      if (!gen.envRead) Object.defineProperty(gen, 'envRead', { value: new Map(), enumerable: false });
+      gen.envRead.set(String(value), name);
+    }
+    return value;
   }
   if (!Object.prototype.hasOwnProperty.call(vars, tok)) throw new Error(`unknown variable {{${tok}}}`);
   return vars[tok];
 }
 
-/** Render {{var}}, {{$uuid:name}}, {{$uuid}}, {{$env:NAME}}. A whole-string token keeps the value's JSON type. */
+/**
+ * A text about a request (the error it ended in) with every environment value the requests of `gen` read written
+ * as the name it has there: `{{$env:NAME}}`. Such a value is a credential as a rule, and a request can carry one
+ * in its path. A value shorter than `min` characters is left: it is met in too many places to be one.
+ */
+function hideEnv(text, gen, min = 4) {
+  const read = gen && gen.envRead ? [...gen.envRead].filter(([value]) => value.length >= min).sort((a, b) => b[0].length - a[0].length) : [];
+  return read.reduce((s, [value, name]) => s.split(value).join(`{{$env:${name}}}`), String(text));
+}
+
+/** Render {{var}}, {{$uuid:name}}, {{$uuid}}, {{$env:NAME}} (from gen.env, else the environment of the process). A whole-string token keeps the value's JSON type. */
 function renderTemplate(value, vars, gen) {
   if (typeof value === 'string') {
     const whole = value.match(/^\{\{\s*([^{}]+?)\s*\}\}$/);
@@ -655,9 +865,28 @@ function loadCases(paths) {
   return { cases, errors, files };
 }
 
+const ENV_TOKEN = /\{\{\s*\$env:[A-Za-z_][A-Za-z0-9_]*\s*\}\}/;
+
+/** What the schema cannot say about `principals`: a credential comes from the environment, and two principals are two. */
+function principalErrors(cfg) {
+  const errs = [];
+  const principals = isPlainObject(cfg.principals) ? cfg.principals : {};
+  for (const [who, headers] of Object.entries(principals)) {
+    for (const [name, value] of Object.entries(isPlainObject(headers) ? headers : {})) {
+      if (typeof value === 'string' && !ENV_TOKEN.test(value)) errs.push(`$.principals.${who}.${name}: holds no {{$env:NAME}}. A credential is a value of the environment of whoever runs the oracle and is never written into the frozen set: write e.g. "Bearer {{$env:ORACLE_${who.toUpperCase()}_TOKEN}}" and set that variable where the oracle runs`);
+    }
+  }
+  const sent = h => JSON.stringify(Object.entries(isPlainObject(h) ? h : {}).map(([k, v]) => [k.toLowerCase(), String(v).trim()]).sort());
+  if (isPlainObject(principals.first) && isPlainObject(principals.second) && sent(principals.first) === sent(principals.second)) {
+    errs.push('$.principals.second: sends the same headers as principals.first. A second principal is another one: give it a credential of its own, or leave it out where the system has one principal');
+  }
+  return errs;
+}
+
 function loadOracleConfig(paths) {
   const cfg = readJson(paths.oracleConfig);
   const errs = validateSchema(loadSchema(paths, 'oracle-config.schema.json'), cfg);
+  if (isPlainObject(cfg)) errs.push(...principalErrors(cfg));
   return { cfg, errors: errs.map(e => `${rel(paths.root, paths.oracleConfig)}: ${e}`) };
 }
 
@@ -672,6 +901,122 @@ function hashTree(target) {
   const h = crypto.createHash('sha256');
   for (const f of listFiles(target)) h.update(`${rel(target, f)}\0${hashFile(f)}\n`);
   return h.digest('hex');
+}
+
+// ========== Stage 03 logs that more than one tool reads ==========
+
+const SWARM_FILE = 'specs/logs/03-swarm.md';
+const RULINGS_FILE = 'specs/logs/03-rulings.md';
+
+/** `## 🔄 Iteration N` headings in the append-only swarm log: one per Red Team round, across every iteration so far. */
+function swarmHeadings(root) {
+  const file = path.join(root, SWARM_FILE);
+  return fs.existsSync(file) ? (fs.readFileSync(file, 'utf8').match(/^##\s+(?:🔄\s*)?Iteration\s+\d+/gm) || []).length : 0;
+}
+
+/** Rounds of the current iteration: headings logged since the transition that opened it (01, 01b or 00 records the count it found). */
+function swarmRounds(paths) {
+  const rows = fs.existsSync(paths.transitions) ? fs.readFileSync(paths.transitions, 'utf8').split('\n').filter(Boolean).flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; } }) : [];
+  const opened = rows.filter(t => typeof t.swarmHeadings === 'number').pop();
+  return Math.max(0, swarmHeadings(paths.root) - (opened ? opened.swarmHeadings : 0));
+}
+
+// ========== Baseline (the observations of the certified build) ==========
+
+const BASELINE_FILE = 'baseline.json';
+
+/**
+ * Keep the observations of an `oracle.cjs repeat` report as the baseline of its lock: what the certified build
+ * answered to every case and probe. The next run on the same lock is compared with it.
+ */
+function keepBaseline(p, report, certifiedAt) {
+  const from = path.join(p.oracleLogs, report.observed.file);
+  if (hashFile(from) !== report.observed.hash) throw new Error(`${rel(p.root, from)} is not the file the repeat report was written with`);
+  const seen = readJson(from);
+  const file = path.join(p.oracleLogs, BASELINE_FILE);
+  fs.writeFileSync(file, JSON.stringify({
+    tool: 'sdd-oracle',
+    toolVersion: TOOL_VERSION,
+    mode: 'baseline',
+    target: report.target,
+    lockHash: report.lockHash,
+    lockVersion: report.lockVersion,
+    fixturesHash: report.fixturesHash,
+    observedAt: report.finishedAt,
+    certifiedAt,
+    cases: seen.cases,
+  }) + '\n');
+  return { file, hash: hashFile(file) };
+}
+
+// ========== UI reference (the captured screen states of a browser project) ==========
+
+const UI_REFERENCE_SUFFIX = '.aria.json';
+
+/** What a record of a rendered screen state lacks (an observation of ui-observe.cjs, or a capture of ui-capture.cjs), or null. */
+function uiRecordProblem(o) {
+  if (!isPlainObject(o)) return 'not an object';
+  if (typeof o.name !== 'string' || !o.name) return 'no "name"';
+  if (typeof o.aria !== 'string') return 'no "aria" (the ARIA snapshot, as text)';
+  if (!Array.isArray(o.testids) || o.testids.some(t => typeof t !== 'string')) return 'no "testids" list';
+  return null;
+}
+
+/**
+ * The captured screen states in a wireframes folder: `<name>.aria.json`, written by ui-capture.cjs next to each
+ * wireframe from the same rendering (the shape of an observation: name, path, testids, aria). Frozen with the
+ * wireframes, they are what one build is compared with (oracle.cjs diff-ui --reference).
+ * `missing`: wireframes (`<name>.html`) that have no such file, so nothing a build can be compared with.
+ */
+function loadUiReferences(dir) {
+  const out = { dir, refs: [], errors: [], missing: [] };
+  if (!fs.existsSync(dir)) return out;
+  const names = fs.readdirSync(dir).sort();
+  for (const f of names.filter(n => n.endsWith(UI_REFERENCE_SUFFIX))) {
+    const name = f.slice(0, -UI_REFERENCE_SUFFIX.length);
+    let data;
+    try { data = readJson(path.join(dir, f)); } catch (e) { out.errors.push(`${f}: ${/^invalid JSON/.test(e.message) ? 'invalid JSON' : 'cannot be read'}`); continue; }
+    const bad = uiRecordProblem(data) || (data.name !== name ? `names the state "${data.name}" (a capture is named as its file)` : null);
+    if (bad) out.errors.push(`${f}: ${bad}`);
+    else out.refs.push({ name, file: path.join(dir, f), data });
+  }
+  const held = new Set(names);
+  for (const f of names.filter(n => n.endsWith('.html'))) {
+    const name = f.slice(0, -'.html'.length);
+    if (!held.has(name + UI_REFERENCE_SUFFIX)) out.missing.push(name);
+  }
+  return out;
+}
+
+/**
+ * Rendered text the spec declares variable (oracle.config.json#uiVariableText, mirroring SPEC §9): one regular
+ * expression per entry. Every match in a rendered line is compared as one placeholder, on both sides of a comparison.
+ * A pattern that matches the empty string would be a placeholder between every two characters: refused.
+ */
+function compileUiVariableText(list) {
+  const patterns = [];
+  const errors = [];
+  for (const src of Array.isArray(list) ? list : []) {
+    let re;
+    try { re = new RegExp(src, 'g'); } catch (e) { errors.push(`uiVariableText ${JSON.stringify(src)}: ${e.message}`); continue; }
+    if (re.test('')) { errors.push(`uiVariableText ${JSON.stringify(src)}: matches the empty string, so it would declare every line variable`); continue; }
+    patterns.push(re);
+  }
+  return { patterns, errors };
+}
+
+/** What a comparison with the captures depends on besides the observations: the captures themselves and the declared variable text. */
+function uiReferenceHash(refs, variableText) {
+  const h = crypto.createHash('sha256');
+  for (const r of refs) h.update(`${r.name}\0${hashFile(r.file)}\n`);
+  h.update(JSON.stringify(Array.isArray(variableText) ? variableText : []));
+  return h.digest('hex');
+}
+
+/** Is `file` inside the frozen set of `root` (a frozen file, or under a frozen directory)? */
+function inFrozenSet(root, file) {
+  const r = rel(root, file);
+  return FROZEN_FILES.includes(r) || FROZEN_DIRS.some(d => r.startsWith(`${d}/`));
 }
 
 // ========== OpenAPI (operations & declared responses) ==========
@@ -767,6 +1112,64 @@ function isGeneratedProfileCase(c) {
   return cites.some(d => PROFILE_CITATION.test(d)) && cites.every(d => PROFILE_CITATION.test(d) || CONTRACT_CITATION.test(d));
 }
 
+/** Whether a spec-only author predicts the case: a probe has no expectations, a generated profile case is graded against the prototype. */
+const needsPrediction = c => !c.probe && !isGeneratedProfileCase(c);
+
+/**
+ * The request-only form of a case, which a spec-only author is given to predict: no expectation, no citation, no
+ * note, and a neutral title (the original often states the expected outcome).
+ */
+function stripCase(c) {
+  const steps = c.steps.map(({ expect, note, ...rest }) => rest);
+  const reqs = steps.map(st => (st.http ? `${st.http.method} ${st.http.path}` : st.parallel ? `${st.parallel.length} concurrent requests` : st.query ? 'query' : 'run'));
+  return { id: c.id, title: `Predict: ${reqs.join(' → ')}`, ...(c.phase !== undefined ? { phase: c.phase } : {}), ...(c.setup ? { setup: c.setup } : {}), steps };
+}
+
+const SKELETON_DESCRIPTION = 'Request-only skeleton for an independent prediction: add "expect" to every step and "derivedFrom" citations to every case, using only SPEC.md, specs/contracts/ and the Equivalence Profile. State the full response: the status, every contractual header the response carries (profile HTTP-10; a header you do not name is predicted absent) and the whole body — never "bodyMatch": "subset". Write {"$unspecified": "<what is missing>"} where those files do not determine a value.';
+
+// Contractual response headers (Equivalence Profile HTTP-10); a project adds its own in oracle.config.json#observedHeaders.
+const CONTRACT_HEADERS = ['content-type', 'location', 'etag', 'allow', 'retry-after', 'idempotent-replay'];
+
+const CONTRACT_TARGET = /^(openapi|errors|statecharts|schema|cli|storage|levels|api)\s+(\S+)(?:\s+(\S+))?/;
+/** Citation kinds that name a source in the frozen set. A decision row says why and a recording says where from. */
+const SOURCE_KINDS = ['section', 'invariant', 'profile', 'contract'];
+
+/**
+ * What one derivedFrom entry names: a list of targets, each with a `kind` and a normalized `key`
+ * (oracle-standard.md §Citations). Words after the recognized part are free text.
+ *   section    SPEC §5.2 · SPEC.md §5.2 · spec/orders.md §5.3
+ *   invariant  SPEC V3 · SPEC §8 V3 · V3
+ *   profile    profile PAGE-1
+ *   contract   openapi createNote 201 · errors NOT_FOUND · statecharts note.publish · schema notes · cli add
+ *   decision   DEC007: the reason for a value, never its source (DECISION_LOG.md is outside the frozen set)
+ *   recorded   recorded:<target>@<time>: where a value was observed
+ *   unknown    anything else: free text, which no tool can check
+ */
+function citationTargets(d) {
+  const s = String(d).trim();
+  if (isRecordedCitation(s)) return [{ kind: 'recorded', key: s }];
+  let m = /^(DEC\d+)\b/.exec(s);
+  if (m) return [{ kind: 'decision', id: m[1], key: m[1] }];
+  m = /^profile\s+([A-Z]+-\d+)\b/.exec(s);
+  if (m) return [{ kind: 'profile', id: m[1], key: `profile ${m[1]}` }];
+  m = /^(?:SPEC(?:\.md)?|(?:specs\/)?(spec\/[\w./-]+\.md))\s+(.+)$/.exec(s);
+  if (m || /^V\d+\b/.test(s)) {
+    const file = (m && m[1]) || null;
+    const rest = m ? m[2] : s;
+    const out = [];
+    const sec = /§\s*(\d+(?:\.\d+)*)/.exec(rest);
+    if (sec) out.push({ kind: 'section', file, n: sec[1], key: `${file || 'SPEC'} §${sec[1]}` });
+    for (const v of rest.match(/\bV\d+\b/g) || []) out.push({ kind: 'invariant', id: v, key: `SPEC ${v}` });
+    if (out.length) return out;
+  }
+  m = CONTRACT_TARGET.exec(s);
+  if (m) {
+    const status = m[3] && /^(?:\d{3}|[1-5]XX|default)$/i.test(m[3]) ? m[3] : null;
+    return [{ kind: 'contract', contract: m[1], name: m[2], status, key: `${m[1]} ${m[2]}${status ? ` ${status}` : ''}` }];
+  }
+  return [{ kind: 'unknown', key: s }];
+}
+
 // ========== Spec text parsing ==========
 
 function parseInvariants(text) {
@@ -807,24 +1210,34 @@ module.exports = {
   defaultRoot,
   projectPaths,
   rel,
+  isInside,
   parseArgs,
   readJson,
   writeJson,
+  logActivity,
+  readActivity,
+  span,
+  runTime,
   jsonType,
   deepEqual,
   escapeRegex,
   validateSchema,
   loadSchema,
   TYPE_PATTERNS,
+  ID_TYPES,
+  idPattern,
   isPlainObject,
   parseYaml,
   isMatcher,
   isVariableMatcher,
   lintMatchers,
   matchJson,
+  plainInteger,
+  integersNotPlain,
   variablePathsOf,
   compilePathPattern,
   newGenerator,
+  hideEnv,
   renderTemplate,
   renderExpect,
   templateVars,
@@ -844,8 +1257,21 @@ module.exports = {
   verifyLock,
   loadCases,
   loadOracleConfig,
+  principalErrors,
   stepKind,
   hashTree,
+  SWARM_FILE,
+  RULINGS_FILE,
+  swarmHeadings,
+  swarmRounds,
+  BASELINE_FILE,
+  keepBaseline,
+  UI_REFERENCE_SUFFIX,
+  uiRecordProblem,
+  loadUiReferences,
+  compileUiVariableText,
+  uiReferenceHash,
+  inFrozenSet,
   loadOpenApi,
   deref,
   HTTP_METHODS,
@@ -854,6 +1280,12 @@ module.exports = {
   isRecordedCitation,
   specCitations,
   isGeneratedProfileCase,
+  needsPrediction,
+  stripCase,
+  SKELETON_DESCRIPTION,
+  CONTRACT_HEADERS,
+  citationTargets,
+  SOURCE_KINDS,
   parseInvariants,
   parsePhases,
   STAGES,

@@ -57,7 +57,7 @@ Before the message, the agent's own check (advice, not a gate: whoever wrote the
 Present the draft spec section by section only where the agent is unsure of intent; otherwise one message: what the system does, the tech-debt list, the slicing plan, the first slice, and the **coverage line** from `index.md` — by kind, found / described / in §1.2; what was not read; whether the system was run. A count that does not add up is fixed in the draft before the message goes out. **⛔ GATE:** the user's OK on this message. A codebase the user wants frozen *unchanged* is still adopted the same way: a short Stage 02 (one walkthrough, accept as-is) and a Stage 03 that extracts the contracts; there is no path to a freeze without them.
 
 ### 6. Transition
-`node specs/.sdd/scripts/sdd.cjs transition --completed 01b --project-type <type>` (refuses while the SPEC.md draft sections, `DECISION_LOG.md`, `DESIGN.md` (UI) or `specs/logs/01-interview.md` are missing, or `GAPS.md` is malformed; placeholders and open gaps are allowed).
+`node specs/.sdd/scripts/sdd.cjs transition --completed 01b --project-type <type>` (refuses while the SPEC.md draft sections, `DECISION_LOG.md`, `DESIGN.md` (UI) or `specs/logs/01-interview.md` are missing, the interview log says what it said when the stage began (a later slice: `interview-template.md`), or `GAPS.md` is malformed; placeholders and open gaps are allowed).
 
 ## Outputs
 - `specs/SPEC.md` (draft of today's behavior, `[TECH DEBT]` tags), `specs/DECISION_LOG.md` (`[inferred]`), `specs/DESIGN.md` (UI), `specs/GAPS.md` (incl. the slicing plan), `specs/logs/01-interview.md`

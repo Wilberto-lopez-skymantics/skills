@@ -39,7 +39,7 @@ Start: context → type & slice → (UI: theme) → interview, one question per 
    - `specs/DECISION_LOG.md` — every answer that decided something (`decision-log-template.md`; append, never overwrite).
    - `specs/GAPS.md` — open policy rows with provisional assumptions; deferred rows with their DECnnn.
    - `specs/DESIGN.md` (UI) — tokens from the chosen theme; fill every mandatory category of `design-template.md` with defaults that match the theme (no user time). Include the UI State Matrix (`ui-state-matrix.md`): a cell you cannot fill = `GAPS.md` row (kind `ui`); the prototype shows a provisional state.
-8. **Transition** — `node specs/.sdd/scripts/sdd.cjs transition --completed 01 --project-type <type>` (refuses while the SPEC.md draft sections, `DECISION_LOG.md`, `DESIGN.md` (UI) or `specs/logs/01-interview.md` are missing, or `GAPS.md` is malformed; placeholders and open gaps are allowed). Show `sdd.cjs readiness` (the user's open questions and their next action) and proceed to `02_prototype`.
+8. **Transition** — `node specs/.sdd/scripts/sdd.cjs transition --completed 01 --project-type <type>` (refuses while the SPEC.md draft sections, `DECISION_LOG.md`, `DESIGN.md` (UI) or `specs/logs/01-interview.md` are missing, the interview log says what it said when the stage began (a later slice: `interview-template.md`), or `GAPS.md` is malformed; placeholders and open gaps are allowed). Show `sdd.cjs readiness` (the user's open questions and their next action) and proceed to `02_prototype`.
 
 ### Rules
 - **One question per message.** Batched questions → partial answers and unexamined assumptions.

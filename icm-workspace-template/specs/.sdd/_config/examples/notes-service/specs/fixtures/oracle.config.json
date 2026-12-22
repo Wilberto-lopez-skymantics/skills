@@ -43,6 +43,9 @@
     "SDD_MUTATION_DELAY_MS": "150",
     "SDD_TIMESTAMP_GRANULARITY_MS": "60000"
   },
+  "profileCases": {
+    "phases": { "getHealth": 1 }
+  },
   "variablePaths": [
     "$..id",
     "$..created_at",

@@ -1,8 +1,12 @@
 # VAT Report Formats
 
-Shared format templates for Visual Acceptance Testing reports. Used by Stage 06 (`06_visual_acceptance_testing`) to write `specs/VAT_REPORT.md`. The report ! end with a verdict line — `sdd.cjs transition --completed 06` reads it:
+Shared format templates for Visual Acceptance Testing reports. Used by Stage 06 (`06_visual_acceptance_testing`) to write `specs/VAT_REPORT.md`. The report opens with which check it is and ! end with a verdict line — `sdd.cjs transition --completed 06` reads the verdict, and asks for a report that says something else than when the stage began:
 
 ```markdown
+**Checked:** <date>, lock v<N>, after <what this check follows: the build of the slice | SCR-nnn | the Class 0 change "<what>">
+
+<the reports below>
+
 **Verdict:** PASS
 ```
 

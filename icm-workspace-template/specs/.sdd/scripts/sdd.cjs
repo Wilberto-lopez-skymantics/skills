@@ -5,41 +5,109 @@
  *
  *   node specs/.sdd/scripts/sdd.cjs status
  *   node specs/.sdd/scripts/sdd.cjs check [--contracts]
+ *   node specs/.sdd/scripts/sdd.cjs preview [--open]
  *   node specs/.sdd/scripts/sdd.cjs freeze --reason "<why>" --approved-by "<who>"
  *   node specs/.sdd/scripts/sdd.cjs verify
  *   node specs/.sdd/scripts/sdd.cjs transition --completed <stage> [--resume <stage>] [--project-type <t>] [--note "<text>"]
  *   node specs/.sdd/scripts/sdd.cjs readiness
- *   node specs/.sdd/scripts/sdd.cjs export <dir>
+ *   node specs/.sdd/scripts/sdd.cjs proof-facts [--json]
+ *   node specs/.sdd/scripts/sdd.cjs approvals [--install <agent>]
+ *   node specs/.sdd/scripts/sdd.cjs cites ["<citation>"]
+ *   node specs/.sdd/scripts/sdd.cjs phases [--tick]
+ *   node specs/.sdd/scripts/sdd.cjs export <dir> [--update]
+ *   node specs/.sdd/scripts/sdd.cjs export --predictor <dir> --requests <dir|file> [--predictions <dir>[,<dir>…]] [--update]
+ *   node specs/.sdd/scripts/sdd.cjs import --predictor <dir> --out <dir> [--author "<who wrote it>"]
  *
  * Global flag: --root <project-dir> (default: three levels above this script).
  */
 const fs = require('fs');
 const path = require('path');
 const L = require('./sdd-lib.cjs');
+const PR = require('./predictor.cjs');
+const AP = require('./approvals.cjs');
+const PG = require('./page.cjs');
+const PV = require('./preview.cjs');
+const AG = require('./agenda.cjs');
+const DM = require('./demo.cjs');
 
 const USAGE = `Usage:
   sdd.cjs status                         Current stage, lock, evidence, and the next stage's exit gates
   sdd.cjs check [--contracts | --spec]   Validate contracts (+ fixtures, coverage, phases unless --contracts);
                                          --spec: the SPEC.md draft only, before contracts exist (Stages 01–02:
                                          placeholders and unfilled sections are reported, never errors)
-  sdd.cjs freeze --reason R --approved-by U   Lock the frozen set (refused unless check passes)
+  sdd.cjs preview [--open]               Before a freeze: what it locks, in the user's terms, as one self-contained page
+                                         (specs/logs/freeze-preview.html): every operation with its outcomes in words,
+                                         the rules, the screens, what may differ, the deferred gaps, and what was added,
+                                         changed or removed since the last lock. --open shows it in a browser
+  sdd.cjs freeze --reason R --approved-by U   Lock the frozen set (refused unless check passes and "sdd.cjs preview"
+                                         wrote the page of this exact content). It records the user's approval:
+                                         "freeze" comes right after the script (sdd.cjs approvals)
   sdd.cjs verify                         Exit 1 if any frozen file changed since the last freeze
   sdd.cjs transition --completed S [--resume S] [--project-type T] [--note N] [--override DECnnn]
                      [--approved-by U] [--release]
                                          Record a completed stage; refused unless it is the next stage
                                          (or --override cites a DECISION_LOG entry) and its exit gates pass.
-                                         02 needs --approved-by (the user who accepted the prototype);
+                                         02 needs --approved-by (the user who accepted the prototype) and is
+                                         written "transition --completed 02 --approved-by U", other flags after;
                                          07 with manifest.equivalenceCadence "release" needs --release to certify L2
-  sdd.cjs export <dir> [--update]        Copy only the frozen set into <dir> for an independent build
+  sdd.cjs export <dir> [--update]        Copy only the frozen set into <dir> for the second build of an L2 comparison,
+                                         marked as a proof build: Stage 05 there is the Decision Inventory, the build
+                                         and the oracle loop, and nothing follows it
                                          (--update resyncs an existing build-B workspace after a re-freeze)
+  sdd.cjs export --predictor <dir> --requests <dir|file> [--predictions <dir>[,<dir>…]] [--update]
+                                         Before or after a freeze: a folder outside the project for the spec-only
+                                         author of an interpretation diff. It holds SPEC.md and its modules, the
+                                         contracts, the profile, the case format, what the requests run against, and
+                                         the cases of --requests without their expectations (predict/*.json); never
+                                         the prototype, a recording, a log or specs/fixtures/cases.
+                                         --update: the files as they are now (and the cases of --requests, when
+                                         given). A prediction is kept while it stands: the same requests, the same
+                                         text behind every citation, the same environment for the requests to run
+                                         against (hooks of the case, seed data, adapters, error table, buildEnv,
+                                         principals, observedHeaders). One that no longer stands is a bare request
+                                         again, listed with what changed.
+                                         --predictions: carry over, on the same condition, the predictions an
+                                         earlier import left in those directories (Stage 04 takes in the Stage 03
+                                         sample; an iteration predicts its new and changed cases)
+  sdd.cjs import --predictor <dir> --out <dir> [--author "<who wrote it>"]
+                                         Copy the finished prediction into a directory under specs/changes/ for
+                                         oracle.cjs diff-expect, which then says where each side was written.
+                                         --author: who wrote it, in words (the model and the kind of session, or a
+                                         person). Kept as declared: no tool can check it
   sdd.cjs readiness                      Report-only: how far the spec set is from freezable (open gaps,
                                          policy questions for the user, coverage, failing gates per stage)
-  sdd.cjs agenda [--write]               The questions only people outside the agent can answer: open policy
-                                         gaps and every decision tagged [PENDING-<ROLE>], grouped by role
-                                         (--write → specs/logs/agenda.md)
-  sdd.cjs metrics                        Per-stage metrics from specs/logs/transitions.jsonl (questions, versions,
-                                         rounds, gaps, outcomes, cases), one row per transition
+  sdd.cjs approvals [--install A] [--json]
+                                         Every approval on record (each accepted prototype, each freeze) and how its
+                                         command was run: in a terminal or not, under which agent, and whether that
+                                         agent was set to ask the user first. Report-only. --install A adds the
+                                         rules that make agent A ask (specs/.sdd/_config/approval-prompts/) to the
+                                         project's own settings file; nothing in that file is changed or removed
+  sdd.cjs agenda [--write | --answers [F]]
+                                         The questions only people outside the agent can answer (open policy gaps,
+                                         every decision tagged [PENDING-<ROLE>], by role), as a form they can be
+                                         answered in: under each question one box per answer, and the rule in words
+                                         where it is another one (--write → specs/logs/agenda.md, written over only
+                                         as the tool wrote it: a copy somebody wrote in is kept). --answers reads an
+                                         answered copy (F; default: that file) against the registers: which answers
+                                         are complete and what each becomes, which go back to their author, which
+                                         are recorded. Exit 1 while one cannot be used as written. The tool records
+                                         nothing: a decision row and a spec edit are written by whoever runs it
+  sdd.cjs metrics                        One row per transition (specs/logs/transitions.jsonl): what the stage took
+                                         (the time since the previous transition, the oracle's commands and how long
+                                         they ran) and its counts (questions, versions, rounds, gaps, outcomes, cases)
+  sdd.cjs proof-facts [--json]           What one build leaves open, as the tools recorded it, in five rows for
+                                         specs/EQUIVALENCE_REPORT.md (Stage 07 holds the report to them): the spec
+                                         changes after the freeze, the interpretation diff, what no case would
+                                         notice, how much a spec-only author predicted, and where that author
+                                         worked. Counts, never a score: whether they call for a proof build (a
+                                         second, spec-only build and a diff) is the user's decision
   sdd.cjs spec-outline                   Size of every SPEC section (and module) in KB, to plan a module split
+  sdd.cjs cites ["<citation>"]           The graded cases that cite a SPEC section (with its subsections), invariant,
+                                         profile rule, contract entry or decision: what to predict and run again when
+                                         it changes. Without an argument: every cited target with its number of cases
+  sdd.cjs phases [--tick]                Stage 05: each phase against the latest oracle run on "default" (its cases,
+                                         its tasks). --tick checks the tasks of every phase whose cases all pass
+                                         (the run must be against the intact lock), so no task is checked by hand
   sdd.cjs upgrade --from <template-root> Replace specs/.sdd with that template's copy (state file kept and mapped
                                          from older stage names, legacy logs renamed, entry files regenerated) and
                                          write specs/logs/upgrade-<version>.md
@@ -131,8 +199,11 @@ function checkContracts(p, r) {
   }
 
   const overrides = manifest.profileOverrides || [];
+  // The decision log is outside the frozen set, so a spec-only export (build B) never carries it: there the manifest's
+  // decisions cannot be looked up. A project's own workspace has had the log since Stage 01 (its exit gate requires it).
+  const logged = exists(p.decisionLog);
   const decisionLog = readText(p.decisionLog);
-  const cites = id => !!decisionLog && new RegExp(`\\b${id}\\b`).test(decisionLog);
+  const cites = id => !logged || new RegExp(`\\b${id}\\b`).test(decisionLog);
   for (const o of overrides) {
     if (!cites(o.decision)) r.error(`profile override ${o.rule} cites ${o.decision}, which is not in specs/DECISION_LOG.md`);
   }
@@ -418,6 +489,7 @@ const CONTRACT_CHECKS = {
 // ========== Fixtures & coverage ==========
 
 const { flatten: flattenSchema } = require('./probes.cjs');
+const profileCases = require('./profile-cases.cjs');
 
 const EXPECT_KEYS = {
   parallel: ['responses'],
@@ -425,6 +497,57 @@ const EXPECT_KEYS = {
   query: ['rows', 'bodyMatch'],
   run: ['exitCode', 'stdout', 'stdoutJson', 'stderr', 'bodyMatch'],
 };
+
+/**
+ * The file `oracle.cjs gen-profile-cases` writes holds what the generator derives from the contracts, no more and
+ * no less: its cases skip the spec-only prediction (diff-expect) on that ground alone. An edited case, or one
+ * left behind by a contract change, is an expectation nobody derived.
+ */
+function profileFileReport(p, r) {
+  const s = profileCases.fileState(p);
+  const where = L.rel(p.root, s.file);
+  if (s.kind === 'foreign') r.warn(`${where} has no "generator" block: it was not written by \`oracle.cjs gen-profile-cases\`, so nothing compares it with the contracts (the name is the built-in generator's; a project script writes generated-profile-<name>.json)`);
+  if (s.kind === 'version') r.warn(`${where} was written by generator version ${s.data.generator.version}; this pipeline's is ${profileCases.GENERATOR_VERSION}. It stays valid as frozen; regenerate it, and then the probes, in the next iteration that changes the frozen set (oracle.cjs gen-profile-cases, oracle.cjs gen-probes)`);
+  if (s.kind === 'underivable') r.error(`${where}: the generator cannot derive the cases again: ${s.error}`);
+  if (s.kind === 'differs') r.error(`${where} is not what \`oracle.cjs gen-profile-cases\` derives from the contracts, oracle.config.json and the phases of the hand-written cases now${s.differing.length ? ` (${s.differing.length} case(s) differ: ${s.differing.slice(0, 6).join(', ')}${s.differing.length > 6 ? ', …' : ''})` : ' (its list of what is not generated differs)'}: it was edited by hand, or an input changed. Regenerate it, then the probes (oracle.cjs gen-probes). To change what a case expects, exclude it in oracle.config.json#profileCases with the reason and write a domain case that cites SPEC.md`);
+  if (s.kind === 'current') r.note(`generated profile cases: ${s.data.cases.length}, as \`oracle.cjs gen-profile-cases\` derives them (${(s.data.generator.notGenerated || []).length} not generated: each with its reason in ${where})`);
+  // The probes are judged only beside a profile file that is current, absent or a project's own: beside any other, the line above is the thing to fix first.
+  if (!['current', 'absent', 'foreign'].includes(s.kind)) return;
+  const file = path.join(p.cases, 'generated-probes.json');
+  if (!exists(file)) return;
+  let have;
+  let want;
+  try { have = L.readJson(file).cases || []; want = profileCases.probesFor(p, s).cases; } catch { return; }
+  const key = c => JSON.stringify([c.title, c.steps]);
+  const held = new Set(have.map(key));
+  const derived = new Set(want.map(key));
+  const missing = want.filter(c => !held.has(key(c)));
+  const extra = have.filter(c => !derived.has(key(c)));
+  if (!missing.length && !extra.length) return;
+  const some = list => `${list.slice(0, 3).map(c => c.id).join(', ')}${list.length > 3 ? ', …' : ''}`;
+  r.warn(`${L.rel(p.root, file)} is not what \`oracle.cjs gen-probes\` derives now: ${[missing.length ? `${missing.length} probe(s) are missing (${some(missing)}) — a request that is in no case and no probe is compared by nothing` : '', extra.length ? `${extra.length} are no longer derived or are graded by ${profileCases.FILE} (${some(extra)})` : ''].filter(Boolean).join('; ')}. Run gen-probes again`);
+}
+
+/**
+ * The captured screen states of a browser project (specs/wireframes/<name>.aria.json), which one build is compared
+ * with: each one readable, and each one a state its generated test can reach again in any workspace that holds the
+ * frozen set. A wireframe without a capture is a warning here, never an error: a frozen set stays valid as frozen.
+ */
+function uiReferenceReport(p, cfg, r) {
+  const held = L.loadUiReferences(p.wireframes);
+  held.errors.forEach(e => r.error(`specs/wireframes/${e} — capture the state again (ui-capture.cjs)`));
+  if (held.missing.length) r.warn(`${held.missing.length} wireframe(s) have no captured state to compare a build with (${held.missing.slice(0, 5).join(', ')}${held.missing.length > 5 ? ', …' : ''}: no <name>.aria.json). An older ui-capture.cjs captured them; capture them again in the next iteration that changes the frozen set`);
+  const declared = (cfg.uiVariableText || []).length;
+  if (held.refs.length) r.note(`ui reference: ${held.refs.length} captured state(s) in specs/wireframes/, compared with a build by \`oracle.cjs diff-ui --reference\`${declared ? `; ${declared} pattern(s) of rendered text declared variable (uiVariableText ↔ SPEC §9)` : ''}`);
+  for (const f of exists(p.wireframes) ? fs.readdirSync(p.wireframes).filter(n => n.endsWith('.capture.json')).sort() : []) {
+    let rec;
+    try { rec = L.readJson(path.join(p.wireframes, f)); } catch { r.error(`specs/wireframes/${f}: invalid JSON — capture the state again (ui-capture.cjs)`); continue; }
+    if (typeof rec.setup !== 'string' || !rec.setup) continue;
+    const full = path.resolve(p.root, rec.setup);
+    if (!exists(full)) r.error(`specs/wireframes/${f}: its setup module ${rec.setup} does not exist, so the generated test of this state cannot run`);
+    else if (!L.inFrozenSet(p.root, full)) r.warn(`specs/wireframes/${f}: its setup module ${rec.setup} is outside the frozen set — a workspace built from the frozen set alone (build B) does not have it, and it can change without a re-freeze. Move it into specs/wireframes/, name it in the record's "setup", run ui-specgen.cjs again`);
+  }
+}
 
 function checkFixtures(p, ctx, r) {
   if (!exists(p.oracleConfig)) { r.error('missing specs/fixtures/oracle.config.json (Stage 04 output)'); return null; }
@@ -445,11 +568,13 @@ function checkFixtures(p, ctx, r) {
   for (const [at, rule] of mustMask) {
     if (!patterns.some(re => re.test(at))) r.error(`oracle.config.json variablePaths must cover ${at} (free text, profile ${rule})`);
   }
+  for (const e of L.compileUiVariableText(cfg.uiVariableText).errors) r.error(`oracle.config.json ${e}`);
   const hooks = cfg.hooks || {};
   for (const h of cfg.defaultSetup || []) if (!hooks[h]) r.error(`oracle.config.json defaultSetup references unknown hook "${h}"`);
 
   const { cases, errors } = L.loadCases(p);
   errors.forEach(e => r.error(e));
+  if (!errors.length) profileFileReport(p, r);
   const interfaces = ctx.manifest ? ctx.manifest.interfaces : [];
   const needsCases = interfaces.some(i => i !== 'browser');
   if (!cases.length && needsCases) r.error('no oracle cases found in specs/fixtures/cases/');
@@ -462,20 +587,49 @@ function checkFixtures(p, ctx, r) {
   for (const v of invariants) items.set(`inv:${v}`, false);
   for (const code of ctx.errorCodes.keys()) items.set(`error:${code}`, false);
   for (const c of ctx.commands) for (const x of c.exitCodes) items.set(`cmd:${c.name}:${x.code}`, false);
-  const cover = item => { if (items.has(item)) items.set(item, true); };
+  // Who is credited with each item: a case (its id), or a UI test (its file) whose `covers:` comment names it.
+  const credit = { cases: new Map(), ui: new Map() };
+  let crediting = null;
+  const cover = item => {
+    if (!items.has(item)) return;
+    items.set(item, true);
+    if (!crediting) return;
+    const [kind, who] = crediting;
+    if (!credit[kind].has(item)) credit[kind].set(item, new Set());
+    credit[kind].get(item).add(who);
+  };
 
   const ids = new Set();
   const asserted = [];
   const citedInv = new Set();
+  const cited = { index: citationIndex(p, ctx), counts: {}, cases: 0, unknown: [], overridden: new Map() };
+  const overrides = new Set(((ctx.manifest && ctx.manifest.profileOverrides) || []).map(o => o.rule));
   let httpSteps = 0;
   let runSteps = 0;
   for (const c of cases) {
     const where = `${c.file} ${c.id}`;
+    crediting = ['cases', c.id];
     if (ids.has(c.id)) r.error(`${where}: duplicate case id`);
     ids.add(c.id);
     const probe = !!c.probe;
     if (!probe && c.phase === undefined) r.error(`${where}: missing "phase"`);
     if (!probe && !(c.derivedFrom || []).length) r.error(`${where}: missing "derivedFrom" (oracle derives, never decides)`);
+    // Every citation names something that exists, and at least one of them is a source in the frozen set.
+    const targets = (c.derivedFrom || []).flatMap(d => L.citationTargets(d).map(t => ({ ...t, raw: d })));
+    if (targets.length) cited.cases++;
+    let sourced = false;
+    let unsure = false;
+    for (const t of targets) {
+      cited.counts[t.kind] = (cited.counts[t.kind] || 0) + 1;
+      if (t.kind === 'unknown') { unsure = true; cited.unknown.push(`${c.id} "${t.raw}"`); continue; }
+      const why = citationProblem(t, cited.index, ctx, invariants);
+      if (why) { unsure = true; r.error(`${where}: derivedFrom "${t.raw}" names nothing: ${why}`); }
+      else if (L.SOURCE_KINDS.includes(t.kind)) sourced = true;
+      if (t.kind === 'profile' && overrides.has(t.id) && !targets.some(x => x.kind === 'section' && !x.file && x.n.split('.')[0] === '11')) {
+        cited.overridden.set(t.id, [...(cited.overridden.get(t.id) || []), c.id]);
+      }
+    }
+    if (!probe && targets.length && !sourced && !unsure) r.error(`${where}: derivedFrom cites no source in the frozen set (SPEC, contracts, profile): a decision row says why and a recording says where from; neither says what the spec requires`);
     for (const h of c.setup || []) if (!hooks[h]) r.error(`${where}: setup references unknown hook "${h}"`);
 
     const captured = new Set();
@@ -503,7 +657,7 @@ function checkFixtures(p, ctx, r) {
         const status = s.expect && typeof s.expect.status === 'number' ? s.expect.status : null;
         const op = ctx.ops.length ? L.matchOperation(ctx.ops, s.http.method, s.http.path) : null;
         if (ctx.ops.length && !op && !probe && ![404, 405].includes(status)) r.warn(`${sw}: ${s.http.method} ${s.http.path} matches no openapi operation`);
-        if (op && !probe && s.expect && L.isPlainObject(s.expect) && status !== null) asserted.push({ op, status, body: s.expect.body });
+        if (op && !probe && s.expect && L.isPlainObject(s.expect) && status !== null) asserted.push({ op, status, body: s.expect.body, headers: s.expect.headers });
         if (op && status !== null) {
           const declared = op.statuses.filter(st => st !== 'default' && L.statusCovers(st, status));
           if (!declared.length) r.error(`${sw}: expects ${status}, which ${op.operationId} does not declare in openapi responses`);
@@ -536,7 +690,7 @@ function checkFixtures(p, ctx, r) {
           for (const e of exps) {
             if (!L.isPlainObject(e) || typeof e.status !== 'number') continue;
             hit[0].statuses.filter(st => st !== 'default' && L.statusCovers(st, e.status)).forEach(st => cover(`op:${hit[0].operationId}:${st}`));
-            asserted.push({ op: hit[0], status: e.status, body: e.body });
+            asserted.push({ op: hit[0], status: e.status, body: e.body, headers: e.headers });
           }
         }
         for (const e of exps || []) {
@@ -577,7 +731,15 @@ function checkFixtures(p, ctx, r) {
       }
     }
   }
+  crediting = null;
   if (citedInv.size) r.note(`invariants credited from derivedFrom citations: ${citedInv.size} (an explicit covers entry is still the stronger claim)`);
+  if (cited.cases) {
+    const n = k => cited.counts[k] || 0;
+    r.note(`citations in ${cited.cases} case(s): SPEC ${n('section') + n('invariant')} · profile ${n('profile')} · contracts ${n('contract')} · decisions ${n('decision')} · recordings ${n('recorded')}${n('unknown') ? ` · unrecognized ${n('unknown')}` : ''}`);
+  }
+  if (cited.counts.decision && !cited.index.decisions) r.note(`${cited.counts.decision} decision citation(s) not looked up: this workspace has no specs/DECISION_LOG.md (a spec-only export never carries it)`);
+  if (cited.unknown.length) r.warn(`${cited.unknown.length} derivedFrom entr${cited.unknown.length === 1 ? 'y is' : 'ies are'} in a form no tool can check (oracle-standard.md §Citations): ${cited.unknown.slice(0, 5).join(', ')}${cited.unknown.length > 5 ? ', …' : ''}`);
+  for (const [rule, who] of cited.overridden) r.warn(`${who.length} case(s) cite profile ${rule}, which SPEC §11 overrides, without citing SPEC §11: ${who.slice(0, 5).join(', ')}${who.length > 5 ? ', …' : ''}`);
   const resolves = ref => items.has(ref) || (ref.startsWith('op:') && ctx.ops.some(o => o.operationId === ref.slice(3)));
 
   if (interfaces.includes('http') && !httpSteps) r.error('interface "http" declared but no case has an http step');
@@ -590,6 +752,7 @@ function checkFixtures(p, ctx, r) {
     // UI specs declare coverage with comments: `// covers: transition:item.complete, inv:V2`
     for (const f of ui) {
       const text = fs.readFileSync(f, 'utf8');
+      crediting = ['ui', L.rel(p.root, f)];
       for (const m of text.matchAll(/covers:\s*([^\n]*)/g)) {
         for (const ref of m[1].split(/[\s,]+/).filter(x => /^(op|transition|illegal|inv|error|cmd):/.test(x))) {
           if (!resolves(ref)) r.error(`${L.rel(p.root, f)}: covers "${ref}", which does not exist in the spec/contracts`);
@@ -597,9 +760,11 @@ function checkFixtures(p, ctx, r) {
         }
       }
     }
+    crediting = null;
     if (!exists(path.join(p.uiFixtures, 'playwright.config.ts')) && !exists(path.join(p.uiFixtures, 'playwright.config.js'))) {
       r.error('specs/fixtures/ui/ needs a frozen playwright.config.ts (browser, viewport, locale, timezone, retries: 0) — oracle-standard.md §UI specs');
     }
+    uiReferenceReport(p, cfg, r);
   }
 
   // Exemptions: exact item keys or `*` wildcards; a value is a justification string, or { class } naming a
@@ -623,11 +788,13 @@ function checkFixtures(p, ctx, r) {
     const done = all.filter(([, v]) => v).length;
     return `${k} ${done}/${all.length}`;
   });
-  r.note(`cases: ${cases.length} (${cases.filter(c => c.probe).length} probe); invariants in SPEC.md: ${invariants.length}`);
+  const generated = cases.filter(L.isGeneratedProfileCase).length;
+  r.note(`cases: ${cases.length} (${generated ? `${generated} generated, ` : ''}${cases.filter(c => c.probe).length} probe); invariants in SPEC.md: ${invariants.length}`);
   r.note(`coverage: ${summary.join(' · ')}`);
   const uncovered = [...items.entries()].filter(([, v]) => !v).map(([i]) => i);
   if (uncovered.length) r.error(`uncovered (add cases, or justify in manifest.coverageExempt): ${uncovered.join(', ')}`);
   if (!invariants.length) r.warn('SPEC.md declares no invariants (expected "- **V1:** ..." bullets in §Invariants)');
+  headerStatementReport(asserted, r);
   if (ctx.doc) fieldAssertionReport(ctx, asserted, patterns, r);
 
   if (exists(p.phases)) {
@@ -644,7 +811,78 @@ function checkFixtures(p, ctx, r) {
       else r.error(`Phase ${n} has no oracle cases (phase without fixture = gate fail)`);
     }
   }
+  // What the cases state, read once here: the freeze preview says it in words (previewOf).
+  ctx.oracle = { cfg, cases, asserted, items, credit };
   return { cfg, cases, uncovered };
+}
+
+// ========== Citations: every derivedFrom entry names something that exists ==========
+
+/** What a case may cite beyond the parsed contracts in ctx: section numbers per spec file, profile rules, decision rows, contract text. */
+function citationIndex(p, ctx) {
+  const sections = new Map();
+  for (const f of L.specFiles(p.root)) {
+    const nums = new Set();
+    const text = readText(path.join(p.root, f));
+    for (const m of text.matchAll(/^#{1,6}\s+(\d+(?:\.\d+)*)[.)]?\s/gm)) nums.add(m[1]);
+    // A dotted number that opens a line, a list item or a table row labels a clause as well as a heading does.
+    for (const m of text.matchAll(/^\s*(?:[-*|]\s*)?(?:\*\*|__)?(\d+(?:\.\d+)+)(?![\d.]*\d)/gm)) nums.add(m[1]);
+    sections.set(f.replace(/^specs\//, ''), nums); // "SPEC.md" | "spec/<module>.md"
+  }
+  const ids = (text, re) => new Set([...text.matchAll(re)].map(m => m[1]));
+  return {
+    sections,
+    profile: ids(readText(path.join(p.config, 'references', 'systems-standards.md')), /^\|\s*([A-Z]+-\d+)\s*\|/gm),
+    // A spec-only export never carries the decision log (it is outside the frozen set): there a decision row cannot be looked up.
+    decisions: exists(p.decisionLog) ? ids(readText(p.decisionLog), /^\|\s*(DEC\d+)\s*\|/gm) : null,
+    // The text of one contract kind: openapi.yaml, errors.json, schema.sql | schema.prisma, storage.schema.json, api.d.ts, …
+    contractText: kind => L.listFiles(p.contracts).filter(f => path.basename(f).toLowerCase().startsWith(`${kind}.`)).map(f => readText(f)).join('\n'),
+    doc: ctx.doc || null,
+  };
+}
+
+/** `name` stands in `text` as a whole word, not inside a longer identifier. */
+function namesWord(text, name, flags = '') {
+  return new RegExp(`(?<![A-Za-z0-9_])${L.escapeRegex(name)}(?![A-Za-z0-9_])`, flags).test(text);
+}
+
+/** Why a citation target (L.citationTargets) names nothing, or null when it resolves. */
+function citationProblem(t, ix, ctx, invariants) {
+  if (t.kind === 'section') {
+    if (t.file) {
+      const nums = ix.sections.get(t.file);
+      if (!nums) return `there is no spec module specs/${t.file}`;
+      return nums.has(t.n) ? null : `specs/${t.file} has no section ${t.n}`;
+    }
+    return [...ix.sections.values()].some(s => s.has(t.n)) ? null : `SPEC.md and its modules have no section ${t.n}`;
+  }
+  if (t.kind === 'invariant') return invariants.includes(t.id) ? null : `SPEC declares no invariant ${t.id}`;
+  if (t.kind === 'profile') return ix.profile.has(t.id) ? null : `the Equivalence Profile has no rule ${t.id}`;
+  if (t.kind === 'decision') return !ix.decisions || ix.decisions.has(t.id) ? null : `DECISION_LOG.md has no row ${t.id}`;
+  if (t.kind !== 'contract') return null;
+  // A contract entry: something the tools parse (an operation and its responses, a component, a path, an error code,
+  // a machine, state or transition, a command), or any other name the contract file holds as a whole word.
+  const { contract, name, status } = t;
+  const own = (o, k) => L.isPlainObject(o) && Object.prototype.hasOwnProperty.call(o, k);
+  const parsed = ['openapi', 'errors', 'statecharts', 'cli'].includes(contract);
+  if (contract === 'openapi') {
+    const op = ctx.ops.find(o => o.operationId === name);
+    if (op) {
+      if (!status) return null;
+      const declared = op.statuses.some(st => st.toLowerCase() === status.toLowerCase() || (/^\d{3}$/.test(status) && st !== 'default' && L.statusCovers(st, Number(status))));
+      return declared ? null : `${name} declares no ${status} response in openapi`;
+    }
+    if (ix.doc && (Object.values(ix.doc.components || {}).some(group => own(group, name)) || own(ix.doc.paths, name))) return null;
+  }
+  if (contract === 'errors' && ctx.errorCodes.has(name)) return null;
+  if (contract === 'statecharts' && (ctx.transitions.has(name) || ctx.machines.some(m => m.id === name || (m.states || []).some(s => s.id === name || `${m.id}.${s.id}` === name)))) return null;
+  if (contract === 'cli' && ctx.commands.some(c => c.name === name || String(c.name).startsWith(`${name} `))) return null;
+  const text = ix.contractText(contract);
+  if (!text) return `specs/contracts/ has no ${contract} contract`;
+  // Parsed contracts hold exact ids: the name as written. The others (DDL, JSON Schema, signatures) are read as text:
+  // each dot-separated part ("notes.title": the table and the column), in any letter case.
+  const named = parsed ? namesWord(text, name) : name.split('.').filter(Boolean).every(part => namesWord(text, part, 'i'));
+  return named ? null : `the ${contract} contract names no "${name}"`;
 }
 
 // ========== Response-field assertion coverage ==========
@@ -669,6 +907,24 @@ function literalLeaves(expected, at, out) {
     for (const [k, v] of Object.entries(expected)) literalLeaves(v, `${at}.${k}`, out);
   } else out.add(at);
   return out;
+}
+
+/**
+ * Which operation outcomes have no graded step that states headers? `oracle run` holds a response to the
+ * contractual headers (profile HTTP-10) only where the step states them: all of them, or `{}` for none.
+ */
+function headerStatementReport(asserted, r) {
+  const stated = new Map();
+  for (const a of asserted) {
+    for (const st of a.op.statuses.filter(x => x !== 'default' && L.statusCovers(x, a.status))) {
+      const k = `op:${a.op.operationId}:${st}`;
+      stated.set(k, stated.get(k) || a.headers !== undefined);
+    }
+  }
+  if (!stated.size) return;
+  const silent = [...stated].filter(([, v]) => !v).map(([k]) => k);
+  r.note(`response headers stated: ${stated.size - silent.length}/${stated.size} operation outcome(s) (a step that states headers states every contractual one)`);
+  if (silent.length) r.warn(`${silent.length} operation outcome(s) have no step that states headers — a contractual header sent there by mistake passes oracle run (state \`headers\` on one step of each; \`{}\` says "none"): ${silent.slice(0, 12).join(', ')}${silent.length > 12 ? ', …' : ''}`);
 }
 
 /** Which declared response fields are never pinned to a literal value by any case (declared freedoms excluded)? */
@@ -758,6 +1014,7 @@ function runCheck(p, { contractsOnly, specOnly, info }) {
   const r = new Report();
   decisionDriftReport(p, r);
   decisionSupersessionReport(p, r);
+  answersReport(p, r);
   if (specOnly) {
     // Draft mode: no contracts yet (Stages 01–02). The project type comes from the state file, not a manifest.
     const ctx = { ops: [], errorCodes: new Map(), machines: [], transitions: new Map(), commands: [], manifest: null, typeDef: (info && info.typeDef) || null, matrix: null, draft: true };
@@ -806,7 +1063,7 @@ function oracleRunGate(p, lock, freshAfter) {
   const rep = latestReport(p, 'run-default', x => x.target === 'default');
   if (!rep) return [false, 'no oracle run on target "default" (run: node specs/.sdd/scripts/oracle.cjs run)'];
   if (!lock || rep.lockHash !== lock.hash || !rep.lockValid) return [false, 'latest oracle run on "default" was not made against the current, intact lock; re-run'];
-  if (rep.filtered) return [false, 'latest oracle run on "default" was filtered (--phase/--case/--suite/--bail); run the full oracle'];
+  if (rep.filtered) return [false, 'latest oracle run on "default" was filtered (--phase/--case/--suite/--failed/--bail); run the full oracle'];
   if (freshAfter && !(rep.finishedAt > freshAfter)) return [false, `latest oracle run (${rep.finishedAt}) predates this stage (${freshAfter}); re-run for fresh evidence`];
   if (rep.failed || rep.errored || !rep.total) return [false, `oracle run on "default": ${rep.passed}/${rep.total} passed, ${rep.failed} failed, ${rep.errored} errored`];
   return [true, `oracle run on "default": ${rep.passed}/${rep.total} passed against lock ${lock.hash.slice(0, 12)}`];
@@ -816,14 +1073,25 @@ function uiSpecFiles(p) {
   return L.listFiles(p.uiFixtures).filter(f => /\.(spec|test)\.[cm]?[jt]s$/.test(f));
 }
 
+/**
+ * When the run that wrote a UI report began, as the report says it (the JSON reporter of Playwright:
+ * stats.startTime), in milliseconds; NaN where it does not say. The time of the file is not read: a clone, a
+ * checkout, a copy or a `touch` gives a report of last month the time of today.
+ */
+function uiRunBegan(rep) {
+  const at = L.isPlainObject(rep) && L.isPlainObject(rep.stats) ? rep.stats.startTime : null;
+  return typeof at === 'string' ? Date.parse(at) : NaN;
+}
+
 function uiGate(p, lock, freshAfter) {
   const f = path.join(p.logs, 'ui-e2e.json');
   if (!exists(f)) return [false, 'no specs/logs/ui-e2e.json (PLAYWRIGHT_JSON_OUTPUT_FILE=specs/logs/ui-e2e.json npx playwright test --config specs/fixtures/ui/playwright.config.ts --reporter=json)'];
   let rep;
   try { rep = L.readJson(f); } catch (e) { return [false, e.message]; }
-  const mtime = fs.statSync(f).mtime.toISOString();
-  if (!lock || !(mtime > lock.frozenAt)) return [false, 'specs/logs/ui-e2e.json predates the current lock; re-run the UI specs'];
-  if (freshAfter && !(mtime > freshAfter)) return [false, 'specs/logs/ui-e2e.json predates this stage; re-run the UI specs'];
+  const began = uiRunBegan(rep);
+  if (!Number.isFinite(began)) return [false, 'specs/logs/ui-e2e.json does not say when its run began (stats.startTime, as the JSON reporter of Playwright writes it; the time of the file is not read); re-run the UI specs with --reporter=json'];
+  if (!lock || !(began > Date.parse(lock.frozenAt))) return [false, `specs/logs/ui-e2e.json predates the current lock${lock ? ` (its run began ${rep.stats.startTime}, the freeze is of ${lock.frozenAt})` : ''}; re-run the UI specs`];
+  if (freshAfter && !(began > Date.parse(freshAfter))) return [false, `specs/logs/ui-e2e.json predates this stage (its run began ${rep.stats.startTime}, the stage ${freshAfter}); re-run the UI specs`];
   const ran = new Set((rep.suites || []).map(s => path.basename(String(s.file || ''))));
   const missing = uiSpecFiles(p).map(x => path.basename(x)).filter(b => !ran.has(b));
   if (missing.length) return [false, `UI report did not run every frozen spec (missing: ${missing.join(', ')}); run the whole suite`];
@@ -833,10 +1101,56 @@ function uiGate(p, lock, freshAfter) {
   return [true, `UI specs: ${st.expected} passed, 0 failed, 0 flaky`];
 }
 
+const UI_REFERENCE_HOW = 'SDD_UI_OBS_FILE=specs/logs/ui-obs.jsonl on the run of the UI suite, then node specs/.sdd/scripts/oracle.cjs diff-ui --a specs/logs/ui-obs.jsonl --reference';
+
+/** The rendered text a project declares variable (oracle.config.json#uiVariableText), as far as the file can be read. */
+function uiVariableText(p) {
+  try { return L.readJson(p.oracleConfig).uiVariableText || []; } catch { return []; }
+}
+
+/**
+ * One build against the captured screen states (oracle.cjs diff-ui --reference): every state a frozen wireframe
+ * shows is rendered with the test ids, roles, names and text of its capture. Before the freeze (`prototype`) the
+ * report is bound to the captures and the declared variable text as they are now, and every wireframe needs its
+ * capture; after it, to the lock, and a frozen set an older pipeline captured is compared as far as it can be.
+ * Only the report of the target "default" counts. It is not a comparison of two builds: the L2 gate (diffGate)
+ * reads another file, and this report cannot serve it.
+ */
+function uiReferenceGate(p, lock, freshAfter, { prototype = false, required = true } = {}) {
+  const what = 'UI reference';
+  const held = L.loadUiReferences(p.wireframes);
+  if (held.errors.length) return [false, `${what}: ${held.errors.length} captured state(s) in specs/wireframes/ cannot be read (${idList(held.errors)})${prototype ? ' — capture each again (ui-capture.cjs)' : ''}`];
+  if (prototype && held.missing.length) return [false, `${what}: ${held.missing.length} wireframe(s) have no captured state to compare a build with (${idList(held.missing)}: no <name>.aria.json) — capture each again with the current ui-capture.cjs`];
+  if (!held.refs.length) {
+    if (prototype && !required) return [true, `${what}: no screen state was captured (this project type has no wireframes), so the prototype is compared with none`];
+    return prototype
+      ? [false, `${what}: no captured state in specs/wireframes/ (ui-capture.cjs writes <name>.aria.json next to each wireframe)`]
+      : [true, `${what}: the frozen wireframes hold no captured state (<name>.aria.json), so this build is compared with none; the next iteration that changes the frozen set captures them (ui-capture.cjs)`];
+  }
+  const rep = latestReport(p, 'uiref-', x => x.mode === 'diff-ui-reference' && x.label === 'default');
+  if (!rep) return [false, `${what}: no comparison of ${prototype ? 'the prototype' : 'this build'} with the ${held.refs.length} captured state(s) (${UI_REFERENCE_HOW})`];
+  // What the comparison read is what specs/wireframes/ holds: a report made on another folder (--reference DIR) is not about these captures.
+  const sameReference = rep.referenceHash === L.uiReferenceHash(held.refs, uiVariableText(p));
+  if (prototype) {
+    if (!sameReference) return [false, `${what}: the latest comparison was not made with the captures and the uiVariableText of now; run the UI suite and compare again`];
+  } else if (!lock || rep.lockHash !== lock.hash || !rep.lockValid) return [false, `${what}: the latest comparison was not made against the current, intact lock; run the UI suite and compare again`];
+  else if (!sameReference) return [false, `${what}: the latest comparison did not read the captured states of specs/wireframes/ (--reference named another folder); compare again, without a folder`];
+  if (freshAfter && !(rep.finishedAt > freshAfter)) return [false, `${what}: the latest comparison (${rep.finishedAt}) predates this stage (${freshAfter}); run the UI suite and compare again`];
+  const file = rep.observed ? path.resolve(p.root, rep.observed.file) : null;
+  if (!file || !exists(file) || L.hashFile(file) !== rep.observed.hash) return [false, `${what}: the observations that were compared (${rep.observed ? rep.observed.file : 'specs/logs/ui-obs.jsonl'}) are missing, or a later run of the suite wrote them again; compare again`];
+  if (rep.divergentCases || !rep.totalCases) {
+    const ids = [...new Set((rep.divergences || []).map(d => d.case))];
+    return [false, `${what}: ${rep.divergentCases || 0} of ${rep.totalCases || 0} captured state(s) are not rendered as captured (${idList(ids)}) — the code is fixed, or the capture is: ${prototype ? 'captured again, its data made reachable (--reset, a setup module), a value that varies declared (oracle.config.json#uiVariableText)' : 'Stage 00'}`];
+  }
+  const tail = held.missing.length ? `; ${held.missing.length} wireframe(s) without one are compared with nothing` : '';
+  return [true, `${what}: ${rep.totalCases} captured state(s) rendered as captured, zero divergences${tail}`];
+}
+
 function diffGate(p, lock, freshAfter, prefix, label) {
   const rep = latestReport(p, prefix, () => true);
   if (!rep) return [false, `no ${label} report between two independent builds (Stage 07 §L2)`];
   if (!lock || rep.lockHash !== lock.hash || !rep.lockValid) return [false, `${label}: build A was not on the current, intact lock; re-run`];
+  if (rep.bRoot && path.resolve(rep.bRoot) === path.resolve(p.root)) return [false, `${label}: build B's workspace (--b-root) is this workspace; two instances of one build are not a second build (sdd.cjs export gives build B its own workspace)`];
   if (rep.bLockHash !== lock.hash || !rep.bLockValid) return [false, `${label}: build B's workspace (--b-root) is not on the same intact lock (B ${rep.bLockHash ? rep.bLockHash.slice(0, 12) : 'unknown'}); re-export and rebuild B`];
   if (rep.filtered) return [false, `${label} was filtered; run it unfiltered`];
   if (freshAfter && !(rep.finishedAt > freshAfter)) return [false, `latest ${label} (${rep.finishedAt}) predates this stage; re-run`];
@@ -853,9 +1167,39 @@ function expectDiffGate(p, freshAfter, mustBindFixtures, minCases = 1) {
   if (!rep) return [false, `no ${what}: oracle.cjs diff-expect --a … --b … (two independent authors)`];
   if (freshAfter && !(rep.finishedAt > freshAfter)) return [false, `${what} predates this stage; re-run it`];
   if (rep.identical || rep.aHash === rep.bHash) return [false, `${what}: A and B are byte-identical — B must be predicted independently from a strip-expect skeleton`];
+  // Two predictions that hold cases of one import: as the comparison found it, and as the receipts say now.
+  const one = rep.sides && rep.sides.a === 'prediction' && rep.sides.b === 'prediction'
+    ? [...new Set([...(Array.isArray(rep.oneReading) ? rep.oneReading.filter(d => typeof d === 'string') : []), ...PR.sharedReading(PR.provenance(p, rep.aHash, sideDir(rep, 'a')), PR.provenance(p, rep.bHash, sideDir(rep, 'b')))])].sort()
+    : [];
+  if (one.length) return [false, `${what}: A and B both hold predictions of ${one.join(', ')} — for those cases the two sides are one reading. Each author predicts in a folder of its own, which takes in only that author's earlier import (--predictions); then diff-expect again`];
   if ((rep.totalCases || 0) < minCases) return [false, `${what} compared ${rep.totalCases || 0} case(s); at least ${minCases} needed (one per operation/command)`];
   if (rep.divergentCases) return [false, `${what}: ${rep.gaps.length} gap(s) in ${rep.divergentCases} case(s) — resolve them in the spec`];
-  return [true, `${what}: ${rep.totalCases} case(s), zero gaps`];
+  return [true, `${what}: ${rep.totalCases} case(s), zero gaps${predictionNote(p, rep)}`];
+}
+
+/** The directory a spec-only side of an interpretation diff lay in, as the receipt the comparison found for it names it. */
+function sideDir(rep, side) {
+  const from = L.isPlainObject(rep.predictions) ? rep.predictions[side] : null;
+  return L.isPlainObject(from) && typeof from.out === 'string' ? from.out : undefined;
+}
+
+/**
+ * Where the spec-only side(s) of an interpretation diff were written, as far as the tool can tell: in a workspace
+ * of `sdd.cjs export --predictor` (and from which text of the spec), or somewhere it cannot see. Said, never
+ * enforced: a tool cannot prove what an author read, it can only show whether the answers were out of reach.
+ */
+function predictionNote(p, rep) {
+  if (!rep.sides) return '';
+  const notes = [];
+  for (const side of ['a', 'b']) {
+    if (rep.sides[side] !== 'prediction') continue;
+    const from = PR.provenance(p, rep[`${side}Hash`], sideDir(rep, side));
+    const S = side.toUpperCase();
+    if (!from) notes.push(`${S} was not written in a predictor workspace (sdd.cjs export --predictor)`);
+    else if (from.changed.length) notes.push(`${S} was written in a predictor workspace, from an earlier text (${from.changed.length} file(s) changed since)${PR.carriedNote(from)}`);
+    else notes.push(`${S} was written in a predictor workspace, from the files as they are now${PR.carriedNote(from)}`);
+  }
+  return notes.length ? `; ${notes.join('; ')}` : '';
 }
 
 function lockGate(p) {
@@ -884,22 +1228,52 @@ function specFileCounts(v) {
 const lockFileCount = l => l.modified.length + l.added.length + l.removed.length;
 const lockTileText = l => { const n = lockFileCount(l); return [l.pipeline.changed ? 'pipeline changed' : null, n ? `${n} spec file(s) changed` : null].filter(Boolean).join(', '); };
 
-const REFREEZE_HINT = v => v && v.pipeline && v.pipeline.changed && !specFileCounts(v) ? ` — re-freeze with the user's approval: \`sdd.cjs freeze --reason "upgrade: ${v.pipeline.to}" --approved-by "<user>"\`` : '';
+const REFREEZE_HINT = v => v && v.pipeline && v.pipeline.changed && !specFileCounts(v) ? ` — re-freeze with the user's approval: \`sdd.cjs preview\` (its page says that only the pipeline differs), then \`sdd.cjs freeze --reason "upgrade: ${v.pipeline.to}" --approved-by "<user>"\`` : '';
 
-/** A required working file; with freshAfter it must also have been written during this stage. */
-function fileGate(p, f, why, freshAfter) {
+const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+/** What a start keeps of a file that was there: the hash `said` gives. */
+const SAID = /^[0-9a-f]{64}$/;
+
+/**
+ * What a working file says, as a hash: its characters without their layout. Line endings, spaces, tabs and empty
+ * lines are not read, and a rule of dashes (a table's, a horizontal one) is one dash however long it is drawn. So a
+ * file that was saved again, checked out on another system or laid out again by a formatter says the same.
+ * null: no such file, or none that can be read.
+ */
+function said(fp) {
+  let text;
+  try { text = fs.readFileSync(fp, 'utf8'); } catch { return null; }
+  const lines = text.split(/\r\n?|\n/).map(l => l.replace(/\s+/g, '')).map(l => (/^[|:-]*-[|:-]*$/.test(l) ? l.replace(/-+/g, '-') : l));
+  return require('crypto').createHash('sha256').update(lines.join('')).digest('hex');
+}
+
+/**
+ * A required working file. With `fresh` (stageStart) it must also have been written during this stage: it says
+ * something else than when the stage began. Where that start kept nothing of the file, the time of the file
+ * decides, as it did before a start kept anything, and the line says so.
+ */
+function fileGate(p, f, why, fresh) {
   const fp = path.join(p.root, f);
   if (!exists(fp)) return [false, `missing ${f}${why ? ` (${why})` : ''}`];
-  if (freshAfter && !(fs.statSync(fp).mtime.toISOString() > freshAfter)) return [false, `${f} was not updated during this stage (older than ${freshAfter})`];
-  return [true, `${f} ${freshAfter ? 'updated this stage' : 'exists'}`];
+  if (!fresh) return [true, `${f} exists`];
+  // null: the file was not there. A hash: what it said. Anything else is no record of this file, as where the start does not name it.
+  const was = fresh.files && hasOwn(fresh.files, f) ? fresh.files[f] : undefined;
+  if (was === null || (typeof was === 'string' && SAID.test(was))) {
+    const now = said(fp);
+    if (now === null) return [false, `${f} cannot be read`];
+    if (now === was) return [false, `${f} was not updated during this stage: it says what it said when the stage began (${fresh.at}). Saving it again is no update; a stage that adds nothing to it says so there, in a line with its date and what it follows`];
+    return [true, `${f} updated this stage`];
+  }
+  if (!(fs.statSync(fp).mtime.toISOString() > fresh.at)) return [false, `${f} was not updated during this stage (older than ${fresh.at})`];
+  return [true, `${f} updated this stage (by the time of the file: what it said when the stage began is not on record)`];
 }
 
 const VERDICT_PASS = /^\**Verdict:?\**:?\s*PASS\b/m;
 
 /** Parse the reconciliation table(s): every row's Drift cell must be ✅ or ❌; any ❌ fails. */
-function reconGate(p, freshAfter) {
-  const f = 'specs/dev-swarm-reconciliation.md';
-  const fg = fileGate(p, f, 'Stage 05 reconciliation', freshAfter);
+function reconGate(p, fresh) {
+  const f = RECON_FILE;
+  const fg = fileGate(p, f, 'Stage 05 reconciliation', fresh);
   if (!fg[0]) return fg;
   const lines = readText(path.join(p.root, f)).split(/\r?\n/);
   const cells = l => l.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
@@ -977,14 +1351,27 @@ function supersededIdsIn(line) {
   return ids;
 }
 
-/** Every `| DECnnn |` row of specs/DECISION_LOG.md in file order: { id, title, roles, supersedes, line }. */
+/** The cells of a table row; a `\|` inside a cell is a bar of its text. */
+const rowCells = line => line.trim().replace(/^\|/, '').replace(/\|\s*$/, '').split(/(?<!\\)\|/).map(c => c.trim().replace(/\\\|/g, '|'));
+const DECISION_COLUMNS = ['#', 'decision', 'options considered', 'choice', 'rationale', 'reflected in'];
+
+/**
+ * Every `| DECnnn |` row of specs/DECISION_LOG.md in file order: { id, title, roles, supersedes, line }, and its
+ * cells by the column they are in (decision, options, choice, rationale, reflected): the header of the table a row
+ * is in names them, and a log without one is read in the template's order.
+ */
 function decisionEntries(p) {
   const out = [];
-  for (const line of readText(p.decisionLog).split(/\r?\n/)) {
+  const lines = readText(p.decisionLog).split(/\r?\n/);
+  let columns = DECISION_COLUMNS;
+  lines.forEach((line, i) => {
+    if (line.trim().startsWith('|') && /^\s*\|?\s*:?-+:?\s*\|/.test(lines[i + 1] || '')) { columns = rowCells(line).map(c => c.toLowerCase()); return; }
     const m = line.match(DECISION_ROW);
-    if (!m) continue;
-    out.push({ id: m[1], title: m[2].replace(/\s+/g, ' ').slice(0, 160), roles: [...new Set([...line.matchAll(PENDING_TAG)].map(x => x[1]))], supersedes: supersededIdsIn(line).filter(id => id !== m[1]), line });
-  }
+    if (!m) return;
+    const cells = rowCells(line);
+    const cell = name => { const at = columns.findIndex(c => c.startsWith(name)); return at >= 0 ? cells[at] || '' : ''; };
+    out.push({ id: m[1], title: m[2].replace(/\s+/g, ' ').slice(0, 160), roles: [...new Set([...line.matchAll(PENDING_TAG)].map(x => x[1]))], supersedes: supersededIdsIn(line).filter(id => id !== m[1]), line, decision: cell('decision') || cells[1] || '', options: cell('options'), choice: cell('choice'), rationale: cell('rationale'), reflected: cell('reflected') });
+  });
   return out;
 }
 
@@ -1025,8 +1412,8 @@ const GAP_STATUSES = ['open', 'resolved', 'confirmed', 'deferred'];
 const GAP_ID = /^G[0-9A-Za-z]*-[0-9A-Za-z]+$/;
 const GAP_REF = /\bG[0-9A-Za-z]*-[0-9A-Za-z]+\b/g;
 // Stage 03 (hardening) working files: Outcome Table + Red Team rounds, rulings ledger, prototype Decision Inventory.
-const SWARM_FILE = 'specs/logs/03-swarm.md';
-const RULINGS_FILE = 'specs/logs/03-rulings.md';
+const SWARM_FILE = L.SWARM_FILE;
+const RULINGS_FILE = L.RULINGS_FILE;
 const DECISIONS_FILE = 'specs/logs/03-decisions.md';
 const RULING_STATUSES = ['fixed', 'rejected', 'advisory', 'gap', 'open'];
 const DEFAULT_SLICE_CAP = 150;
@@ -1081,8 +1468,8 @@ function gapsGate(p, { requireFile, allowOpen }) {
 }
 
 /** Stage 03 rulings ledger: every triaged finding has a ruling; nothing is left open. */
-function rulingsGate(p, freshAfter) {
-  const fg = fileGate(p, RULINGS_FILE, 'Stage 03 rulings ledger', freshAfter);
+function rulingsGate(p, fresh) {
+  const fg = fileGate(p, RULINGS_FILE, 'Stage 03 rulings ledger', fresh);
   if (!fg[0]) return fg;
   const rows = ledgerRows(readText(path.join(p.root, RULINGS_FILE)), ['id', 'ruling', 'status']);
   if (!rows) return [false, `${RULINGS_FILE}: no table with columns ID | Round | Persona | Finding | Fork | Ruling | Status`];
@@ -1101,15 +1488,34 @@ function readTransitions(p) {
   return readText(p.transitions).split('\n').filter(Boolean).flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; } });
 }
 
+/**
+ * What the oracle wrote a report for after `since` (specs/logs/activity.jsonl; null: from the first line): per
+ * command, how many reports, how many of them not green, and how long the commands ran.
+ */
+function oracleActivity(p, since) {
+  const from = since ? Date.parse(since) : NaN;
+  const by = new Map();
+  for (const a of L.readActivity(p)) {
+    const at = Date.parse(a.ts);
+    // A line with no moment cannot be placed in a stage; one written at the moment of a transition belongs to the stage that ended.
+    if (a.tool !== 'oracle' || !/^[a-z][a-z-]*$/.test(a.cmd) || !Number.isFinite(at) || (Number.isFinite(from) && at <= from)) continue;
+    const o = by.get(a.cmd) || { n: 0, red: 0, ms: 0 };
+    o.n++;
+    if (a.failing > 0) o.red++;
+    if (Number.isFinite(a.ms) && a.ms > 0) o.ms += a.ms;
+    by.set(a.cmd, o);
+  }
+  return Object.fromEntries(by);
+}
+
 /** `## 🔄 Iteration N` headings in the append-only swarm log, across every iteration so far. */
 function swarmHeadings(p) {
-  return (readText(path.join(p.root, SWARM_FILE)).match(/^##\s+(?:🔄\s*)?Iteration\s+\d+/gm) || []).length;
+  return L.swarmHeadings(p.root);
 }
 
 /** Rounds of the current iteration: headings logged since the transition that opened it (01, 01b or 00 records the count it found). */
 function swarmRounds(p) {
-  const opened = readTransitions(p).filter(t => typeof t.swarmHeadings === 'number').pop();
-  return Math.max(0, swarmHeadings(p) - (opened ? opened.swarmHeadings : 0));
+  return L.swarmRounds(p);
 }
 
 /** Declared outcomes as coverage keys: every non-default operation status and every CLI exit code. */
@@ -1252,8 +1658,8 @@ function prototypeVersions(p) {
 }
 
 /** Stage 02: the prototype record says how to start the prototype (Stage 04 records the oracle against it) and lists every demo. */
-function prototypeGate(p, freshAfter) {
-  const fg = fileGate(p, PROTOTYPE_FILE, 'prototype record', freshAfter);
+function prototypeGate(p, fresh) {
+  const fg = fileGate(p, PROTOTYPE_FILE, 'prototype record', fresh);
   if (!fg[0]) return fg;
   const text = readText(path.join(p.root, PROTOTYPE_FILE));
   if (!RUN_LINE.test(text)) return [false, `${PROTOTYPE_FILE}: add a "**Run:** <start command>" line (Stage 04 records the oracle against the running prototype)`];
@@ -1270,6 +1676,62 @@ function acceptanceGate(opts) {
   const by = typeof opts.approvedBy === 'string' ? opts.approvedBy.trim() : '';
   if (!by) return [false, 'missing --approved-by "<user>": the prototype stage ends only on the user\'s explicit acceptance, recorded in specs/logs/transitions.jsonl'];
   return [true, `prototype accepted by ${by} (recorded in transitions.jsonl)`];
+}
+
+function readBaseline(p) {
+  const file = path.join(p.oracleLogs, L.BASELINE_FILE);
+  if (!exists(file)) return null;
+  try { return L.readJson(file); } catch { return null; }
+}
+
+const idList = (ids, n = 4) => `${ids.slice(0, n).join(', ')}${ids.length > n ? ', …' : ''}`;
+
+/**
+ * One build observed twice over every case and probe (oracle.cjs repeat): nothing varies that the spec does not
+ * declare variable. Before the freeze (`prototype`) the report is bound to the cases and the oracle configuration
+ * it used; after it, to the lock. At certification the run is also held against the baseline: what the build
+ * answered when this lock was last certified. Two observations of one build are never a second build: this
+ * report cannot serve the L2 gate (diffGate), and a diff report cannot serve this one.
+ */
+function repeatGate(p, lock, freshAfter, { prototype = false } = {}) {
+  const what = 'oracle repeat';
+  const rep = latestReport(p, 'repeat-', x => x.target === 'default');
+  if (!rep) return [false, `no ${what} report on target "default": every case and probe observed twice on the one build (oracle.cjs repeat)`];
+  if (prototype) {
+    const cases = exists(p.cases) ? L.hashTree(p.cases) : null;
+    const config = exists(p.oracleConfig) ? L.hashTree(p.oracleConfig) : null;
+    if (rep.fixturesHash !== cases || rep.configHash !== config) return [false, `${what}: the latest report was not made with the current cases and oracle.config.json; re-run`];
+  } else if (!lock || rep.lockHash !== lock.hash || !rep.lockValid) return [false, `${what}: the latest report was not made against the current, intact lock; re-run`];
+  if (rep.filtered) return [false, `${what} was filtered (--phase/--case/--suite); run it unfiltered`];
+  if (freshAfter && !(rep.finishedAt > freshAfter)) return [false, `latest ${what} (${rep.finishedAt}) predates this stage (${freshAfter}); re-run`];
+  const where = `on "default"${rep.twin ? ` and its second instance "${rep.twin}"` : ''}`;
+  if (rep.errored || !rep.totalCases) return [false, `${what} ${where}: ${rep.errored || 0} case(s) errored (${idList((rep.errors || []).map(e => e.case))})`];
+  if (rep.divergentCases) {
+    const ids = [...new Set((rep.divergences || []).map(d => d.case))];
+    return [false, `${what} ${where}: ${rep.divergentCases} case(s) differ between two observations of one build (${idList(ids)}) — a value that varies is declared in SPEC §9 and variablePaths (${prototype ? 'before the freeze' : 'Stage 00'}); anything else is nondeterminism in the build or a reset hook that leaves state behind`];
+  }
+  let tail = '';
+  if (!prototype) {
+    const file = rep.observed ? path.join(p.oracleLogs, rep.observed.file) : null;
+    if (!file || !exists(file) || L.hashFile(file) !== rep.observed.hash) return [false, `${what}: the observations of the report (specs/logs/oracle/${rep.observed ? rep.observed.file : 'observed-default.json'}) are missing or changed; re-run`];
+    const base = readBaseline(p);
+    const baseFile = path.join(p.oracleLogs, L.BASELINE_FILE);
+    // The transition that certified this lock wrote a baseline and recorded it: without the file this is not a first certification.
+    const prior = readTransitions(p).filter(t => t.completed === L.STAGES['07'].name && t.lockHash === lock.hash && t.baseline).pop();
+    if (prior && !(base && L.hashFile(baseFile) === prior.baseline.hash)) {
+      const recorded = readText(p.decisionLog).split(/\r?\n/).some(l => /^\|\s*DEC\d{3}\s*\|/.test(l) && l.includes(L.BASELINE_FILE) && l.includes(prior.ts));
+      if (!recorded) return [false, `${what}: this lock was certified on ${prior.ts}, and the observations kept then (specs/logs/oracle/${L.BASELINE_FILE}) are missing or are not the ones that transition wrote; restore the file from version control. If it is lost: a row in specs/DECISION_LOG.md that names ${L.BASELINE_FILE} and ${prior.ts} records that this certification is compared with nothing`];
+      tail = `; the baseline of ${prior.ts} is lost (recorded in DECISION_LOG): these observations become the baseline of this lock`;
+    } else if (base && base.lockHash === lock.hash && base.target === 'default') {
+      if (!rep.baseline || rep.baseline.observedAt !== base.observedAt) return [false, `${what}: the report was not compared with the baseline of this lock (specs/logs/oracle/${L.BASELINE_FILE}, kept ${base.certifiedAt}); re-run`];
+      if (rep.baseline.divergentCases) {
+        const ids = [...new Set(rep.baseline.divergences.map(d => d.case))];
+        return [false, `${what}: ${ids.length} case(s) no longer behave as when this lock was certified on ${base.certifiedAt} (${idList(ids)}) — a change that leaves the frozen set alone leaves the behaviour alone: undo it, or pin the new behaviour (Stage 00)`];
+      }
+      tail = `; same behaviour as when this lock was certified on ${base.certifiedAt}`;
+    } else tail = '; these observations become the baseline of this lock';
+  }
+  return [true, `${what} ${where}: ${rep.totalCases} case(s) and probe(s) observed twice, zero divergences${tail}`];
 }
 
 /**
@@ -1305,13 +1767,310 @@ function generatedRunGate(p, freshAfter) {
   const missing = gen.filter(c => !byId.has(c.id));
   const failed = gen.filter(c => byId.has(c.id) && byId.get(c.id) !== 'pass');
   if (missing.length) return [false, `${what}: ${missing.length} not in the latest matching run (${missing.slice(0, 4).map(c => c.id).join(', ')}); run them`];
-  if (failed.length) return [false, `${what}: ${failed.length} fail against the prototype (${failed.slice(0, 4).map(c => c.id).join(', ')}) — triage each: generator bug, prototype bug (fix it, or drop the "generated" tag so the predictor checks the case), or spec gap`];
+  if (failed.length) return [false, `${what}: ${failed.length} fail against the prototype (${failed.slice(0, 4).map(c => c.id).join(', ')}) — triage each (Stage 04 Part A step 4): prototype bug (fix it), an answer SPEC decides otherwise (oracle.config.json#profileCases.exclude with the reason, and a domain case that cites SPEC.md), spec gap, or generator bug (exclude it and write the domain case; a project script's case: fix the script, or drop the "generated" tag so the predictor checks the case)`];
   return [true, `${what}: all pass against the prototype (target "${rep.target}")`];
+}
+
+/**
+ * Stage 03: the mechanical pass. What the contracts and the Equivalence Profile decide without SPEC.md (the cases
+ * `gen-profile-cases` derives) was run against the prototype by `oracle.cjs mechanical`, and the latest pass is the
+ * last thing that happened: it ran the cases these contracts yield now, after the last round logged and after the
+ * last ruling written. The earlier passes of the stage are reported and never required: a round that began without
+ * one spent its personas on what the pass finds, and no gate can undo that.
+ */
+function mechanicalGate(p, freshAfter) {
+  let manifest;
+  try { manifest = L.readJson(p.manifest); } catch { return null; }
+  if (!manifest.artifacts || !manifest.artifacts.openapi) return null; // the built-in profile cases derive from an OpenAPI contract
+  const what = 'mechanical pass';
+  let made;
+  try { made = profileCases.build(p); } catch (e) { return [false, `${what}: the profile cases cannot be derived from the contracts (${e.message})`]; }
+  const n = made.cases.length;
+  if (!n) return [true, `${what}: the contracts yield no profile case (${made.notGenerated.length} line(s) not generated: oracle.cjs gen-profile-cases --dry-run); nothing to run`];
+  const rep = latestReport(p, 'mechanical-', x => x.target === 'default');
+  if (!rep) return [false, `no ${what}: \`node specs/.sdd/scripts/oracle.cjs mechanical\` runs the ${n} profile case(s) these contracts yield against the prototype — before round 1, and again after each round`];
+  if (rep.filtered) return [false, `${what}: the latest one was filtered (--case or --bail); run it whole`];
+  if (freshAfter && !(rep.finishedAt > freshAfter)) return [false, `${what}: the latest one (${rep.finishedAt}) predates this stage (${freshAfter}); run it again`];
+  const config = exists(p.oracleConfig) ? L.hashTree(p.oracleConfig) : null;
+  if (rep.casesHash !== profileCases.derivedHash(made.file.cases) || rep.configHash !== config) return [false, `${what}: the latest one did not run the cases these contracts and oracle.config.json yield now; run it again`];
+  const round = swarmRounds(p);
+  if (rep.rounds !== swarmHeadings(p)) return [false, `${what}: the latest one was made ${rep.rounds < swarmHeadings(p) ? `before round ${round} was logged` : 'when more rounds were logged than there are now'}; run it again (a fix can change something else)`];
+  const rulings = path.join(p.root, RULINGS_FILE);
+  if (rep.rulingsHash !== (exists(rulings) ? L.hashFile(rulings) : null)) return [false, `${what}: ${RULINGS_FILE} changed since the latest one (a finding was ruled, or fixed); run it again, last of all`];
+  const failing = (rep.results || []).filter(x => x.status !== 'pass').map(x => x.id);
+  if (failing.length || rep.failed || rep.errored) return [false, `${what}: ${failing.length} of ${rep.total} profile case(s) do not pass against the prototype (${idList(failing)}) — each is a prototype bug (fix it now), an answer SPEC decides otherwise (oracle.config.json#profileCases.exclude with the reason; a whole rule: SPEC §11 + manifest.profileOverrides), a spec gap (${GAPS_FILE}) or a generator bug (exclude it, with the reason)`];
+  // Which rounds began after a pass: said, not required.
+  const passes = (rep.history || []).filter(h => !h.filtered && (!freshAfter || h.finishedAt > freshAfter));
+  const at = new Set(passes.map(h => h.round));
+  const without = [];
+  for (let k = 1; k <= round; k++) if (!at.has(k - 1)) without.push(k);
+  const order = !round ? '' : without.length ? ` — round ${without.join(', ')} began without one: its personas worked on what the pass finds` : ': one before every round';
+  return [true, `${what}: all ${rep.total} profile case(s) pass against the prototype, ${round ? `after round ${round}` : 'before round 1'} (${passes.length} pass(es) this stage${order})`];
+}
+
+// ========== demo transcript ==========
+
+const DEMO_KEEP = 'oracle.cjs demo --keep <version>';
+const DEMO_REPLAY = 'node specs/.sdd/scripts/oracle.cjs demo --replay';
+
+/**
+ * The versions of a demo that this iteration answers for (oracle.cjs demo --keep: what an API or a CLI answered
+ * when the user was shown it): the ones kept since the iteration before was certified. An earlier iteration's are
+ * history. `accepted`: the transcript each acceptance of this iteration recorded, oldest first.
+ */
+function demoKept(p) {
+  const all = DM.versions(p);
+  const w = iterationWindow(p);
+  const versions = w.certifiedBefore ? all.versions.filter(v => v.keptAt > w.certifiedBefore) : all.versions;
+  const accepted = w.rows
+    .filter(t => t.completed === L.STAGES['02'].name && L.isPlainObject(t.demo) && typeof t.demo.version === 'string')
+    .map(t => ({ ...t.demo, ts: t.ts, by: t.approvedBy || 'the user' }));
+  return { versions, unreadable: all.unreadable, accepted };
+}
+
+/** The version each row of the prototype record names, as a transcript is named: the first word of the cell, emphasis aside. */
+function versionNames(p) {
+  return (prototypeVersions(p) || []).map(r => ((r.version || '').trim().split(/\s+/)[0] || '').replace(/^\*+|\*+$/g, '')).filter(Boolean);
+}
+
+// A line of these gates says its finding before its first ": ": a page that lists gates keeps that much of a long line in view (page.cjs fold).
+const demoUnreadable = files => [false, `${idList(files)} ${files.length === 1 ? 'is' : 'are'} not a demo transcript the tool wrote: ${DM.KEPT_DIR}/ holds what \`oracle.cjs demo --keep\` writes and nothing else — a version that was edited is restored from version control, any other file is moved out of the folder`];
+/**
+ * Where no version is kept, a file of that folder is nobody's transcript and no stage is refused for it: a project
+ * that shows its work on a screen keeps none. The one exception is a file with the name of a version the prototype
+ * record lists: that is the transcript of a demo, and it no longer reads as one.
+ */
+const demoBroken = (p, files) => { const names = versionNames(p); return files.filter(f => names.includes(path.basename(f, '.json'))); };
+
+/**
+ * What keeps a kept version from being one a stage takes: it was not kept on the prototype (target default), or
+ * its page is not the one its transcript gives (the page is what a person reads of a version). → a gate line, or null.
+ */
+function demoUnfit(p, v) {
+  if (v.target !== 'default') return [false, `demo transcript ${v.version} was kept on target "${v.target}", not on the prototype (target "default"): a version is what the prototype answered — \`${DEMO_KEEP}\` keeps the next one`];
+  const state = DM.pageState(p, v.version);
+  if (state !== 'ok') return [false, `${v.rel.replace(/\.json$/, '.md')} is not the page of demo transcript ${v.version} (${state === 'missing' ? 'it is missing' : 'it was changed'}): \`oracle.cjs demo --show ${v.version}\` writes it again from the transcript`];
+  return null;
+}
+
+/** The latest replay of the version `v` as it is on file, sent to the prototype (target default) after the version was kept; or null. */
+function demoReplayOf(p, v) {
+  const hash = L.hashFile(v.file);
+  return latestReport(p, DM.REPORT_PREFIX, x => x.mode === DM.REPLAY_MODE && x.target === 'default' && x.version === v.version && x.versionHash === hash && x.finishedAt > v.keptAt);
+}
+
+/** What a replay found that no stage ends on: answers that changed, cases that ended in an error. → the words for it, or null. */
+function demoFound(rep, version) {
+  if (!rep || !(rep.changed || rep.errored)) return null;
+  const ids = [...new Set([...(rep.changes || []).map(d => d.case), ...(rep.errors || []).map(e => e.case)])];
+  const found = [
+    rep.changed ? `${rep.changed} of ${rep.answers} answer(s) are not what demo transcript ${version} shows` : '',
+    rep.errored ? `${rep.errored} case(s) of ${rep.changed ? 'its replay' : `the replay of demo transcript ${version}`} ended in an error` : '',
+  ].filter(Boolean).join(', and ');
+  return `${found} (${idList(ids)})`;
+}
+
+/**
+ * Stage 02: where the demos of this iteration are kept as transcripts, the version the user is accepting is the
+ * latest of them, and the transition records it. Keeping none is said and never refused: a demo on a screen has
+ * its wireframes, and a project may show its API another way. Where the prototype was sent the requests again
+ * since, it was last seen answering as that version shows.
+ */
+function demoShownGate(p, info) {
+  const kept = demoKept(p);
+  if (!kept.versions.length) {
+    const broken = demoBroken(p, kept.unreadable);
+    if (broken.length) return demoUnreadable(broken);
+    return info.interfaces.some(i => i !== 'browser') ? [true, `no demo transcript kept: what the user was shown is on record as its version row only, and Stage 03 cannot list what a fix changes in it (\`${DEMO_KEEP}\` keeps what an API or a CLI answered at a demo)`] : null;
+  }
+  if (kept.unreadable.length) return demoUnreadable(kept.unreadable);
+  const latest = kept.versions[kept.versions.length - 1];
+  const rows = versionNames(p);
+  const last = rows[rows.length - 1];
+  if (last && last !== latest.version) {
+    if (kept.versions.some(v => v.version === last)) return [false, `the latest demo transcript kept is ${latest.version}, and the Versions table of ${PROTOTYPE_FILE} ends on ${last}: a version is one row and one transcript, so ${latest.version} needs its row`];
+    // A name an earlier iteration used is taken: this one names its versions apart (s2-v0), in the table as in the tool.
+    const earlier = DM.versions(p).versions.find(v => v.version === last);
+    return [false, earlier
+      ? `${PROTOTYPE_FILE} ends on version ${last}, the name of a transcript kept in an earlier iteration (${earlier.keptAt}), and the latest one kept is ${latest.version}: the last row names the version the user was shown last by the name of its transcript`
+      : `${PROTOTYPE_FILE} ends on version ${last}, and no demo transcript of that name is kept (the latest is ${latest.version}): what the user accepts is the version they were shown — \`oracle.cjs demo --keep ${DM.VERSION.test(last) ? last : '<version>'}\``];
+  }
+  const unfit = demoUnfit(p, latest);
+  if (unfit) return unfit;
+  const found = demoFound(demoReplayOf(p, latest), latest.version);
+  if (found) return [false, `${found}: what the user accepts is what they were shown — fix the prototype and replay, or show them these lines and keep what it answers now as the next version (\`${DEMO_KEEP}\`)`];
+  return [true, `demo transcript ${latest.version} is the version shown last: ${latest.cases} case(s), ${latest.answers} answer(s) in ${latest.rel}; the acceptance of the prototype is recorded with it`];
+}
+
+/**
+ * Stages 03 and 04: what the user was shown still stands, or they saw what changed. The prototype was last seen
+ * answering as the latest version kept shows: by a replay of that version (oracle.cjs demo --replay), or by the
+ * keeping of it, which observes the prototype twice. `rounds` (Stage 03): seen after the last round logged and the
+ * last ruling written, as the mechanical pass is. A changed answer is refused only while it is unseen: the next
+ * version kept is the record that the user was shown it. What was accepted stays on file as it was.
+ */
+function demoGate(p, freshAfter, { rounds = false } = {}) {
+  const kept = demoKept(p);
+  if (!kept.versions.length && !kept.accepted.length) {
+    const broken = demoBroken(p, kept.unreadable);
+    return broken.length ? demoUnreadable(broken) : null;
+  }
+  if (kept.unreadable.length) return demoUnreadable(kept.unreadable);
+  const lost = [];
+  for (const a of kept.accepted) {
+    const file = DM.fileOf(p, a.version);
+    if (exists(file) && L.hashFile(file) === a.hash) continue;
+    const rel = L.rel(p.root, file);
+    const recorded = readText(p.decisionLog).split(/\r?\n/).some(l => /^\|\s*DEC\d{3}\s*\|/.test(l) && l.includes(rel) && l.includes(a.ts));
+    if (!recorded) return [false, `${rel} is not the demo transcript ${a.by} accepted on ${a.ts} (${exists(file) ? 'it changed since' : 'it is missing'}): restore it from version control. If it is lost: a row in specs/DECISION_LOG.md that names ${rel} and ${a.ts} records that what was accepted then is no longer on file`];
+    lost.push(a.version);
+  }
+  if (!kept.versions.length) return [true, `no demo transcript on file: ${lost.join(', ')}, accepted, is lost (recorded in DECISION_LOG)`];
+  const latest = kept.versions[kept.versions.length - 1];
+  const page = latest.rel.replace(/\.json$/, '.md');
+  if (!versionNames(p).includes(latest.version)) return [false, `demo transcript ${latest.version} is kept and the Versions table of ${PROTOTYPE_FILE} has no row for it: a version is a demo the user saw — add its row (what changed: ${page}${latest.since ? ` § Since ${latest.since.version}` : ''})`];
+  // Every version of this iteration is one the prototype answered, and one a person can read as it was kept.
+  for (const v of kept.versions) {
+    const unfit = demoUnfit(p, v);
+    if (unfit) return unfit;
+  }
+  const rep = demoReplayOf(p, latest);
+  // What was last seen of the prototype against this version: a replay of it, else the keeping of it.
+  const seen = rep ? { at: rep.finishedAt, rounds: rep.rounds, rulingsHash: rep.rulingsHash, how: 'replayed' } : { at: latest.keptAt, rounds: latest.rounds, rulingsHash: latest.rulingsHash, how: 'kept' };
+  if (freshAfter && !(seen.at > freshAfter)) return [false, `demo transcript ${latest.version} was last ${seen.how} before this stage began (${seen.at}): \`${DEMO_REPLAY}\` sends its requests again and lists every answer that changed`];
+  const round = swarmRounds(p);
+  if (rounds) {
+    if (seen.rounds !== swarmHeadings(p)) return [false, `demo transcript ${latest.version} was last ${seen.how} ${seen.rounds < swarmHeadings(p) ? `before round ${round} was logged` : 'when more rounds were logged than there are now'}: \`${DEMO_REPLAY}\` after every round (a fix can change what the user was shown)`];
+    const rulings = path.join(p.root, RULINGS_FILE);
+    if (seen.rulingsHash !== (exists(rulings) ? L.hashFile(rulings) : null)) return [false, `${RULINGS_FILE} changed since demo transcript ${latest.version} was last ${seen.how} (a finding was ruled, or fixed): replay it again, last of all (\`${DEMO_REPLAY}\`)`];
+  }
+  const found = demoFound(rep, latest.version);
+  if (found) return [false, `${found}: a change nobody meant is a regression — fix the prototype and replay; a change that is meant is the user's to see — show them the lines, then \`${DEMO_KEEP}\` and its row in ${PROTOTYPE_FILE}${rep.errored ? '. Why a case ended in an error is its "!" line in what the replay printed' : ''}`];
+  const acc = kept.accepted[kept.accepted.length - 1] || null;
+  const after = acc ? kept.versions.filter(v => v.keptAt > acc.ts) : [];
+  // The version accepted, when it is still the latest and still on file as it was.
+  const same = !!acc && !after.length && acc.version === latest.version && !lost.includes(acc.version);
+  const told = v => {
+    if (!v.since) return `${v.version} (compared with nothing)`;
+    const also = [v.since.dropped ? `${v.since.dropped} case(s) no longer shown` : '', v.since.resent ? `${v.since.resent} case(s) sent otherwise and not compared` : ''].filter(Boolean);
+    return `${v.version} (${v.since.changed} answer(s) changed since ${v.since.version}${also.length ? `, ${also.join(', ')}` : ''})`;
+  };
+  const head = `the prototype answers as demo transcript ${latest.version} shows${same ? `, the version ${acc.by} accepted` : after.length ? `, kept since ${acc.by} accepted ${acc.version}` : ''}`;
+  const parts = [`${head}: ${latest.answers} answer(s), ${seen.how}${rounds && round ? ` after round ${round}` : ''} (${seen.at})`];
+  if (!acc) parts.push('no transcript was on file when the prototype was accepted');
+  else if (after.length) parts.push(`what changed: ${after.map(told).join(', ')} — each to read in ${DM.KEPT_DIR}/<version>.md`);
+  if (latest.varies) parts.push(`${latest.varies} value(s) held loosely (${page} § What varies)`);
+  // What the replay left out because the project declares it variable: said, so that a pass is read for what it held.
+  if (rep && (rep.variablePaths || []).length) parts.push(`not held to its value, what oracle.config.json#variablePaths declares variable (${rep.variablePaths.join(', ')})`);
+  if (lost.length) parts.push(`${lost.join(', ')}, accepted, is no longer on file as it was (recorded in DECISION_LOG)`);
+  return [true, parts.join('; ')];
+}
+
+/** One line for `readiness`: what is kept of the demos of this iteration, and what the last replay found. */
+function demoReadiness(p, info) {
+  const kept = demoKept(p);
+  if (!kept.versions.length) return info.interfaces.some(i => i !== 'browser') ? `no transcript kept (\`${DEMO_KEEP}\`: what an API or a CLI answered at a demo, replayed after each hardening round)` : null;
+  const latest = kept.versions[kept.versions.length - 1];
+  const acc = kept.accepted[kept.accepted.length - 1];
+  const rep = demoReplayOf(p, latest);
+  return `${kept.versions.length} version(s) kept, the latest ${latest.version} (${latest.answers} answer(s))${acc ? `; accepted: ${acc.version} by ${acc.by}` : ''}; ${rep ? `last replay ${rep.finishedAt}: ${rep.changed} answer(s) changed, ${rep.errored} case(s) in error` : `not replayed since it was kept (${latest.keptAt})`}`;
+}
+
+// ========== proof build ==========
+
+/**
+ * A proof build is the workspace `sdd.cjs export` writes for build B. Its code is compared with build A (oracle.cjs
+ * diff, run from the main workspace) and never shipped. What feeds that comparison is a build the oracle accepts; what
+ * the proof yields besides is the gaps its Decision Inventory raises. So Stage 05 is its only stage, without the Red
+ * Team pass, the README and the reconciliation, and nothing follows it. The mark is in the state file: the one file
+ * under specs/.sdd that the lock leaves out, and one a transition rewrites with every field it does not know.
+ */
+const isProof = state => !!state && state.proofBuild === true;
+const PROOF_SECTION = '05_development_swarm/CONTEXT.md §Proof build';
+const PROOF_INVENTORY = 'specs/logs/05-decisions.md';
+const RUN_COMMAND = /^\**Run(?::\**|\**:)[ \t]*(\S.*?)[ \t]*$/mi;
+
+/** The command that starts a proof build, as its Decision Inventory records it, or null. */
+function proofRun(p) {
+  const m = readText(path.join(p.root, PROOF_INVENTORY)).match(RUN_COMMAND);
+  return m ? m[1] : null;
+}
+
+/** Stage 05 of a proof build, besides the oracle: its Decision Inventory, written this stage, with the command that starts the build. */
+function proofInventoryGate(p, fresh) {
+  const fg = fileGate(p, PROOF_INVENTORY, 'the Decision Inventory of this build, written before its code', fresh);
+  if (!fg[0]) return fg;
+  const run = proofRun(p);
+  if (!run) return [false, `${PROOF_INVENTORY}: add a "**Run:** <start command>" line (a proof build writes no README: the main workspace starts this build with that line for oracle.cjs diff)`];
+  return [true, `${fg[1]}; start command recorded (${run})`];
+}
+
+/** What a proof build refuses, and where that work belongs. */
+function proofRefusal(stage) {
+  const where = stage === '00'
+    ? 'a gap, or a case believed wrong, is written here as specs/changes/SCR-NNN.md and goes through Stage 00 in the main workspace'
+    : stage === '06' || stage === '07'
+      ? 'the visual acceptance and the certification are the main workspace\'s, which compares this build with its own (oracle.cjs diff --b-root)'
+      : 'the spec is written, hardened and frozen in the main workspace';
+  return `${L.STAGES[stage].name} does not run in a proof build, whose only stage is 05 (${PROOF_SECTION}): ${where}. \`sdd.cjs export <this workspace> --update\` there brings this copy to a new lock`;
+}
+
+/** What a finished proof build hands to the main workspace: how it is started, the comparison that reads it, the gaps it raised. */
+function proofDone(p, info) {
+  const run = proofRun(p);
+  const dir = path.join(p.specs, 'changes');
+  const drafts = exists(dir) ? fs.readdirSync(dir).filter(f => /^SCR-.+\.md$/i.test(f)).sort() : [];
+  return [
+    'Proof build complete. Nothing else runs in this workspace: the main one compares this build with its own (07_verification_before_completion/CONTEXT.md §L2).',
+    `  start it with:  ${run || `(no "**Run:**" line in ${PROOF_INVENTORY})`}   — with the graded configuration (oracle.cjs env), on storage of its own`,
+    `  compare there:  node specs/.sdd/scripts/oracle.cjs diff --a a --b b --b-root ${p.root}`,
+    ...(info.interfaces.includes('browser') ? [`                  node specs/.sdd/scripts/oracle.cjs diff-ui --a <observations of build A> --b <observations of this build> --b-root ${p.root}`] : []),
+    drafts.length
+      ? `  gaps it raised: ${drafts.length} Spec Change Request draft(s) in specs/changes/ (${idList(drafts)}) → Stage 00 in the main workspace, never here`
+      : '  gaps it raised: none (no specs/changes/SCR-*.md)',
+    `A divergence the comparison finds goes through Stage 00 there. Its re-freeze reaches this copy with \`sdd.cjs export ${p.root} --update\`, which opens Stage 05 here again for what changed.`,
+  ];
+}
+
+const RECON_FILE = 'specs/dev-swarm-reconciliation.md';
+
+/**
+ * The working files a gate asks to be written during its stage. The start of a stage keeps what each one said then
+ * (`working`: in the row of the transition that began it, specs/logs/transitions.jsonl; in a proof build, in the
+ * state file `export` writes), and a file is written during the stage when it says something else at its end. The
+ * time of a file says nothing of that: a clone, a checkout or a `touch` gives every file a new one. A file gated
+ * that way and not listed here is judged by its time (fileGate).
+ */
+const STAGE_FILES = [
+  'specs/backprop-log.md', INTERVIEW_FILE, PROTOTYPE_FILE, SWARM_FILE, DECISIONS_FILE, RULINGS_FILE,
+  'specs/phase-integrity-check.md', PROOF_INVENTORY, RECON_FILE, 'specs/vat-checklist.md', 'specs/VAT_REPORT.md', 'specs/EQUIVALENCE_REPORT.md',
+];
+
+/** What each of them says now in the workspace at `root` (null: no such file). */
+function stageFilesSaid(root) {
+  return Object.fromEntries(STAGE_FILES.map(f => [f, said(path.join(root, f))]));
+}
+
+/**
+ * The start of the stage in progress: when it began (the last transition; in a proof build, the export that opened
+ * it) and what the working files said then. `files` is null where that start kept nothing: a transition that an
+ * earlier pipeline recorded, or one whose row is no longer in the log. null: no stage has begun yet (a new project).
+ */
+function stageStart(p, state) {
+  const at = state.timestamp || null;
+  if (!at) return null;
+  const exported = L.isPlainObject(state.working) && state.working.at === at ? state.working.files : null;
+  const row = exported ? null : readTransitions(p).filter(t => t.ts === at).pop();
+  const files = exported || (row ? row.working : null);
+  return { at, files: L.isPlainObject(files) ? files : null };
 }
 
 function exitGates(stage, p, state, info, opts = {}) {
   const gates = [];
-  const freshAfter = state.timestamp || null;
+  // The stage in progress began at the last transition (in a proof build, at the export that opened it). A report of
+  // the tools is of this stage when it says it finished after that; a working file, when it says something else than then.
+  const fresh = stageStart(p, state);
+  const freshAfter = fresh ? fresh.at : null;
   const add = g => gates.push(g);
   const nonBrowser = info.interfaces.some(i => i !== 'browser');
   const browser = info.interfaces.includes('browser');
@@ -1319,7 +2078,7 @@ function exitGates(stage, p, state, info, opts = {}) {
   switch (stage) {
     case '00': {
       add([RESUME_TARGETS.includes(opts.resume), RESUME_TARGETS.includes(opts.resume) ? `resume at ${L.STAGES[opts.resume].name}` : `missing or invalid --resume <${RESUME_TARGETS.join('|')}> (where the pipeline continues)`]);
-      add(fileGate(p, 'specs/backprop-log.md', 'append the backprop entry', freshAfter));
+      add(fileGate(p, 'specs/backprop-log.md', 'append the backprop entry', fresh));
       add(exists(p.lock) ? lockGate(p)[0] : [false, `no specs/spec.lock.json: nothing is frozen yet, so a defect is ${PRE_FREEZE_ROUTE}`]);
       break;
     }
@@ -1333,7 +2092,7 @@ function exitGates(stage, p, state, info, opts = {}) {
       {
         // The interview is the audit trail of "every business decision is made with the user"; its length is a budget, not a gate.
         // Adoption (01b) asks the same way: only what the code cannot answer, within the same budget.
-        const ig = fileGate(p, INTERVIEW_FILE, 'one row per question asked', freshAfter);
+        const ig = fileGate(p, INTERVIEW_FILE, 'one row per question asked', fresh);
         if (!ig[0]) add(ig);
         else {
           const rows = interviewRows(p);
@@ -1349,7 +2108,9 @@ function exitGates(stage, p, state, info, opts = {}) {
       // The prototype stage ends on the user's acceptance of a running product. No contracts, rounds or oracle yet: Stage 03.
       add(draftGate(p, info));
       if (info.ui) add(fileGate(p, 'specs/DESIGN.md', 'UI project'));
-      add(prototypeGate(p, freshAfter));
+      add(prototypeGate(p, fresh));
+      // Where the demos are kept as transcripts (an API, a CLI), the version being accepted is the latest of them.
+      { const dg = demoShownGate(p, info); if (dg) add(dg); }
       if (!opts.report) add(acceptanceGate(opts));
       add(gapsGate(p, { requireFile: false, allowOpen: true }));
       const rg = prototypeRegressionGate(p, freshAfter);
@@ -1362,19 +2123,32 @@ function exitGates(stage, p, state, info, opts = {}) {
       const { r, ctx } = runCheck(p, { contractsOnly: true });
       add([!r.errors.length, r.errors.length ? `sdd.cjs check --contracts: ${r.errors.length} error(s) (contracts valid, spec complete: no placeholders, every section)` : 'sdd.cjs check --contracts passes (contracts valid, spec complete)']);
       if (!r.errors.length) add(sliceCapGate(p, ctx));
-      const lg = fileGate(p, SWARM_FILE, 'Outcome Table + Red Team rounds', freshAfter);
+      const lg = fileGate(p, SWARM_FILE, 'Outcome Table + Red Team rounds', fresh);
       add(lg);
       if (lg[0] && !r.errors.length) add(outcomeTableGate(p, ctx));
-      add(fileGate(p, DECISIONS_FILE, 'prototype Decision Inventory', freshAfter));
+      add(fileGate(p, DECISIONS_FILE, 'prototype Decision Inventory', fresh));
       add(gapsGate(p, { requireFile: false, allowOpen: true }));
       const rounds = swarmRounds(p);
       add([rounds >= 1, rounds ? `${rounds} Red Team round(s) logged this iteration (cap ${SWARM_ROUND_CAP})${rounds > SWARM_ROUND_CAP ? ' — over the cap: blocking findings left after the cap go to the user, not to another round' : ''}` : `no Red Team round logged (round 1 attacks the whole slice with the prototype running; \`## 🔄 Iteration 1\` heading in ${SWARM_FILE})`]);
-      add(rulingsGate(p, freshAfter));
+      add(rulingsGate(p, fresh));
+      // What the contracts and the profile decide without judgement was run against the prototype, last of all.
+      // A report on a project that is past this stage has no line for it: Stage 04 completes oracle.config.json,
+      // which the pass is bound to, and gates its own run of the same cases on the fixtures it freezes.
+      if (!r.errors.length && !(opts.report && state.lastCompletedStep >= 3)) { const mg = mechanicalGate(p, freshAfter); if (mg) add(mg); }
+      // What the user was shown at a demo of an API or a CLI still stands after the last round, or they saw what
+      // changed. No line once the stage is past, as for the mechanical pass: Stage 04 holds the same before the freeze.
+      if (!(opts.report && state.lastCompletedStep >= 3)) { const dg = demoGate(p, freshAfter, { rounds: true }); if (dg) add(dg); }
       // Sample: one predicted case per operation/command, by authors who never saw the prototype. The full dual check runs once, in Stage 04.
       add(expectDiffGate(p, freshAfter, false, Math.max(1, ctx.ops.length + ctx.commands.length)));
       if (info.ui) {
         const html = exists(p.wireframes) ? fs.readdirSync(p.wireframes).filter(f => f.endsWith('.html')) : [];
         add([html.length > 0, html.length ? `${html.length} wireframe(s) captured in specs/wireframes/` : 'no wireframes in specs/wireframes/ (UI project: capture every screen state from the prototype with ui-capture.cjs)']);
+        if (html.length) {
+          // A wireframe a build can be compared with: the capture wrote its test ids and ARIA snapshot next to it.
+          const held = L.loadUiReferences(p.wireframes);
+          const without = [...held.missing, ...held.errors];
+          add([!without.length, without.length ? `${without.length} wireframe(s) without a captured state to compare a build with (${idList(without)}: <name>.aria.json) — capture each again with the current ui-capture.cjs` : `every wireframe has its captured state (${held.refs.length} × specs/wireframes/<name>.aria.json: the test ids and the ARIA snapshot a build is compared with)`]);
+        }
         const design = readText(p.design);
         add([/^##\s+Approved Wireframes/m.test(design) && /\]\((\.\/)?wireframes\/[^)]+\.html\)/.test(design), 'DESIGN.md §Approved Wireframes links wireframes with relative paths']);
       }
@@ -1383,14 +2157,23 @@ function exitGates(stage, p, state, info, opts = {}) {
       break;
     }
     case '04': {
-      const { r } = runCheck(p, { contractsOnly: false });
+      // `opts.check`: a check the caller has just run (the freeze preview lists these gates beside it).
+      const { r } = opts.check || runCheck(p, { contractsOnly: false });
       add([!r.errors.length, r.errors.length ? `sdd.cjs check: ${r.errors.length} error(s)` : 'sdd.cjs check passes (contracts, fixtures, coverage, phases)']);
       add(fileGate(p, 'specs/IMPLEMENTATION_PHASES.md'));
-      add(fileGate(p, 'specs/phase-integrity-check.md', 'Stage 04 Part C', freshAfter));
+      add(fileGate(p, 'specs/phase-integrity-check.md', 'Stage 04 Part C', fresh));
       add(gapsGate(p, { requireFile: false, allowOpen: false }));
+      // A decision somebody wrote down in the agenda file is in the spec about to be frozen, or went back to them.
+      const wg = answersGate(p);
+      if (wg) add(wg);
       add(expectDiffGate(p, freshAfter, true));
       const gr = generatedRunGate(p, freshAfter);
       if (gr) add(gr);
+      if (nonBrowser && exists(p.cases)) add(repeatGate(p, null, freshAfter, { prototype: true }));
+      // The captures still describe the prototype, and each one is a state its generated test reaches again: found here, a capture that is not is an edit.
+      if (browser) add(uiReferenceGate(p, null, freshAfter, { prototype: true, required: info.ui }));
+      // The last look before the freeze. Added before the lock's line, so it is on the page the user approves on.
+      { const dg = demoGate(p, freshAfter); if (dg) add(dg); }
       add(lockGate(p)[0]);
       break;
     }
@@ -1399,7 +2182,12 @@ function exitGates(stage, p, state, info, opts = {}) {
       add(lg);
       if (nonBrowser) add(oracleRunGate(p, v.lock, null));
       if (browser) add(uiGate(p, v.lock, null));
-      add(reconGate(p, freshAfter));
+      if (browser) add(uiReferenceGate(p, v.lock, null));
+      if (isProof(state)) {
+        // Compared, never shipped: the reconciliation, the Red Team pass and the README feed neither the diff nor the gaps.
+        add(proofInventoryGate(p, fresh));
+        add([true, `proof build: no Red Team pass, README or reconciliation is asked for here, and no Stage 06 or 07 follows (${PROOF_SECTION})`]);
+      } else add(reconGate(p, fresh));
       break;
     }
     case '06': {
@@ -1407,8 +2195,8 @@ function exitGates(stage, p, state, info, opts = {}) {
       add([info.ui, info.ui ? 'UI project' : 'Stage 06 applies only to UI projects']);
       add(lg);
       add(uiGate(p, v.lock, freshAfter));
-      add(fileGate(p, 'specs/vat-checklist.md', 'Stage 06 tracker', freshAfter));
-      const vf = fileGate(p, 'specs/VAT_REPORT.md', 'Stage 06 report', freshAfter);
+      add(fileGate(p, 'specs/vat-checklist.md', 'Stage 06 tracker', fresh));
+      const vf = fileGate(p, 'specs/VAT_REPORT.md', 'Stage 06 report', fresh);
       add(vf[0] ? [VERDICT_PASS.test(readText(path.join(p.specs, 'VAT_REPORT.md'))), 'VAT_REPORT.md verdict PASS'] : vf);
       break;
     }
@@ -1416,12 +2204,16 @@ function exitGates(stage, p, state, info, opts = {}) {
       const [lg, v] = lockGate(p);
       add(lg);
       if (nonBrowser) add(oracleRunGate(p, v.lock, freshAfter));
+      if (nonBrowser) add(repeatGate(p, v.lock, freshAfter));
       if (browser) add(uiGate(p, v.lock, freshAfter));
+      if (browser) add(uiReferenceGate(p, v.lock, freshAfter));
       add(reconGate(p, null));
       const open = (readText(p.phases).match(/^\s*- \[ \]/gm) || []).length;
       add([exists(p.phases) && !open, exists(p.phases) ? (open ? `IMPLEMENTATION_PHASES.md has ${open} unchecked task(s)` : 'all implementation tasks checked') : 'missing specs/IMPLEMENTATION_PHASES.md']);
       if (info.ui) add([VERDICT_PASS.test(readText(path.join(p.specs, 'VAT_REPORT.md'))), 'VAT_REPORT.md verdict PASS (Stage 06)']);
-      add(fileGate(p, 'specs/EQUIVALENCE_REPORT.md', 'Stage 07 report', freshAfter));
+      add(fileGate(p, 'specs/EQUIVALENCE_REPORT.md', 'Stage 07 report', fresh));
+      // What the report says one build leaves open is the tool's own rows: the user decides on a proof build from them.
+      add(proofFactsGate(p));
       const target = (info.manifest && info.manifest.equivalenceTarget) || 1; // one build unless the user asked for L2
       const cadence = (info.manifest && info.manifest.equivalenceCadence) || 'iteration';
       if (target === 2 && (cadence === 'iteration' || opts.release)) {
@@ -1456,6 +2248,8 @@ function orderCheck(stage, state, info) {
   const last = typeof state.lastCompletedStep === 'number' ? state.lastCompletedStep : 0;
   const n = L.STAGES[stage].num;
   const name = state.stepName;
+  // A proof build has one stage; what it refuses is not a matter of order (no --override lifts it).
+  if (isProof(state)) return stage === '05' ? [true, last >= 5 ? `re-running ${L.STAGES[stage].name}` : `next stage after lastCompletedStep=${last}`] : [false, proofRefusal(stage)];
   if (stage === '00') return [true, 'Stage 00 may run at any time'];
   // manifest.prototypeCadence "rolling": several slices are prototyped (01 → 02 each) before one hardening pass;
   // the next slice's brief may follow an accepted prototype. The slice cap still applies at Stage 03.
@@ -1478,9 +2272,17 @@ const STAGES_01B = '01b_adoption';
 const RESUME_TARGETS = ['01', '01b', '02', '03', '04', '05'];
 const PRE_FREEZE_ROUTE = `not a Class 2 change — edit the spec in the current stage and add (or close) a ${GAPS_FILE} row instead of running Stage 00`;
 
-/** Counts recorded with every transition (never a score): swarm rounds, gap register, rulings, declared outcomes, oracle cases. */
-function stageMetrics(p) {
+/**
+ * Counts recorded with every transition (never a score): swarm rounds, gap register, rulings, declared outcomes,
+ * oracle cases, and what the oracle wrote a report for since the previous transition.
+ */
+function stageMetrics(p, since) {
   const m = { swarmRounds: swarmRounds(p) };
+  try {
+    const last = readTransitions(p).pop();
+    // `since`: the start of the stage where it is not the previous transition (a proof build: the export of its workspace).
+    m.oracle = oracleActivity(p, since || (last ? last.ts : null));
+  } catch { /* metrics never block a transition */ }
   const gaps = readGaps(p).rows;
   if (gaps) { m.gapsOpen = gaps.filter(g => g.status === 'open').length; m.gapsDeferred = gaps.filter(g => g.status === 'deferred').length; m.gapsTotal = gaps.length; }
   const rulings = exists(path.join(p.root, RULINGS_FILE)) ? ledgerRows(readText(path.join(p.root, RULINGS_FILE)), ['id', 'ruling', 'status']) : null;
@@ -1489,6 +2291,14 @@ function stageMetrics(p) {
   if (questions) m.interviewQuestions = questions.length;
   const versions = prototypeVersions(p);
   if (versions) m.prototypeVersions = versions.length;
+  try {
+    // The mechanical pass of Stage 03, this iteration: its whole passes, and how many cases did not pass in the
+    // first of them. That is what the tool found before a persona looked.
+    const mech = latestReport(p, 'mechanical-', x => x.target === 'default');
+    const opened = readTransitions(p).filter(t => typeof t.swarmHeadings === 'number').pop();
+    const whole = ((mech && mech.history) || []).filter(h => !h.filtered && (!opened || h.finishedAt > opened.ts));
+    if (whole.length) { m.mechanicalPasses = whole.length; m.mechanicalFound = whole[0].failed + whole[0].errored; }
+  } catch { /* metrics never block a transition */ }
   try {
     if (exists(p.manifest)) {
       const { r, ctx } = runCheck(p, { contractsOnly: true });
@@ -1506,6 +2316,7 @@ function printGates(title, gates) {
 
 function nextStage(state, info) {
   const last = state.lastCompletedStep;
+  if (isProof(state)) return last >= 5 ? null : '05'; // no visual acceptance and no certification of its own
   if (last === -1) return '01b';
   if (last === 0) return '01';
   if (last === 1) return '02';
@@ -1525,18 +2336,33 @@ function cmdStatus(p) {
   console.log('SDD status');
   console.log(`  state:  lastCompletedStep=${state.lastCompletedStep} (${state.stepName || '—'}) projectType=${info.projectType || 'unset'}${info.ui ? ' [UI]' : ''}`);
   if (state.notes) console.log(`          ${state.notes}`);
+  if (isProof(state)) console.log(`  build:  proof build (build B: compared with the first build, never shipped). Stage 05 is its only stage: Decision Inventory, build, oracle loop (${PROOF_SECTION})`);
   const v = exists(p.lock) ? L.verifyLock(p.root) : null;
   if (!v) console.log(`  lock:   none (frozen set is not locked yet); a defect or spec gap found now is ${PRE_FREEZE_ROUTE}`);
   else {
     const counts = specFileCounts(v);
     const pl = L.pipelineLine(v);
     console.log(`  lock:   v${v.lock.lockVersion} ${v.lock.hash.slice(0, 12)} — ${v.valid ? 'INTACT' : `MODIFIED (${counts ? `spec files: ${counts}${pl ? '; pipeline, see below' : ''}` : 'pipeline only'}${!v.intact ? '; lock file edited by hand' : ''})`}`);
-    if (pl) console.log(`          ${pl}${REFREEZE_HINT(v)}`);
+    if (pl) console.log(`          ${pl}${isProof(state) ? '' : REFREEZE_HINT(v)}`);
+    if (isProof(state) && !v.valid) console.log(`          the frozen set of a proof build is a copy, never frozen here: \`sdd.cjs export ${p.root} --update\` in the main workspace restores it`);
+  }
+  // Said while an approval is still ahead: an acceptance or a freeze to come, a re-freeze due, a change request open.
+  // Never in a proof build: nothing is approved there.
+  const approvalAhead = !isProof(state) && (['01', '01b', '02', '03', '04'].includes(nextStage(state, info)) || state.stepName === STAGES_00 || !!(v && !v.valid));
+  const asks = approvalAhead ? askLine(p) : null;
+  if (asks) console.log(`  asks:   ${asks}`);
+  // Said while a freeze is the approval ahead: the first one at Stage 04, and any time the frozen set differs from its lock.
+  if (!isProof(state) && (v ? !v.valid : nextStage(state, info) === '04')) {
+    const held = readPreview(p);
+    const frozen = (v ? v.current : L.currentLockState(p.root)).hash;
+    console.log(`  preview: ${!held ? 'none yet — `sdd.cjs preview` writes the page the user sees before a freeze (what it locks, what differs from the last lock)' : held.frozen === frozen ? `specs/logs/${PREVIEW_PAGE}, written ${held.writtenAt}, is of this frozen set: the page the user sees before the freeze` : `specs/logs/${PREVIEW_PAGE} is of an earlier content — \`sdd.cjs preview\` writes it again before a freeze`}`);
   }
   const run = latestReport(p, 'run-', () => true);
   if (run) console.log(`  oracle: ${run.passed}/${run.total} passed on "${run.target}" at ${run.finishedAt}${v && run.lockHash === v.lock.hash ? '' : ' (STALE: different lock)'}${run.filtered ? ' (filtered)' : ''}`);
   const diff = latestReport(p, 'diff-', () => true);
   if (diff) console.log(`  diff:   ${diff.a} vs ${diff.b}: ${diff.divergentCases} divergent case(s) at ${diff.finishedAt}`);
+  const twice = latestReport(p, 'repeat-', () => true);
+  if (twice) console.log(`  repeat: ${twice.totalCases} case(s) observed twice on "${twice.target}"${twice.twin ? ` and "${twice.twin}"` : ''}: ${twice.divergentCases} divergent, ${twice.errored} errored${twice.baseline ? `, ${twice.baseline.divergentCases} changed since certification` : ''} at ${twice.finishedAt}${v && twice.lockHash === v.lock.hash ? '' : ' (STALE: different lock)'}${twice.filtered ? ' (filtered)' : ''}`);
   const gaps = readGaps(p).rows;
   if (gaps) {
     const open = gaps.filter(g => g.status === 'open');
@@ -1546,7 +2372,11 @@ function cmdStatus(p) {
   const drift = decisionDrift(p);
   if (drift && (drift.changed.length || drift.removed.length)) console.log(`  log:    ⚠ DECISION_LOG.md rows rewritten or removed since ${drift.ts}: ${[...drift.changed, ...drift.removed.map(x => '-' + x)].slice(0, 6).join(', ')} (append-only: supersede, never edit) — \`sdd.cjs check\` for detail`);
   const next = nextStage(state, info);
+  // Said while the stage in progress is judged by the time of its files: its start kept nothing of what they said.
+  const began = next ? stageStart(p, state) : null;
+  if (began && !began.files) console.log(`  stage:  began ${began.at} with nothing kept of what its working files said (a start under an earlier pipeline, or a row missing from specs/logs/transitions.jsonl): until the next transition${isProof(state) ? ' or resync' : ''}, a file is of this stage by the time of the file`);
   if (!next) {
+    if (isProof(state)) { console.log(''); proofDone(p, info).forEach(l => console.log(l)); return 0; }
     console.log('\nPipeline complete. Next change: Class 0 (non-observable) → 05; Class 1 (observable) → 01; Class 2 (defect) → 00.');
     return 0;
   }
@@ -1570,8 +2400,8 @@ function specPath(info) {
   return [
     ['01', 'interview → slice brief: spec draft, decisions, gap register', 'answer the interview, one question per message, then OK the slice brief'],
     ['02', 'prototype demos (numbered versions), your policy answers with the product on screen, your acceptance', 'try the prototype, answer the open policy questions, accept with `sdd.cjs transition --completed 02 --approved-by "<you>"`'],
-    ['03', `contracts compiled against the prototype, spec completed, Red Team rounds, sampled interpretation diff${info.ui ? ', wireframes captured from the prototype' : ''} (agent, prototype running)`, `answer the batched policy questions a round raises${info.ui ? '; review each captured screen' : ''}`],
-    ['04', 'oracle recorded from the prototype and predicted from the spec, phases, freeze', 'approve the freeze'],
+    ['03', `contracts compiled against the prototype, spec completed, Red Team rounds, sampled interpretation diff${info.ui ? ', wireframes captured from the prototype' : ''} (agent, prototype running)`, `answer the policy questions a round raises (one per message, or all of them in ${AGENDA_FILE})${info.ui ? '; review each captured screen' : ''}`],
+    ['04', 'oracle recorded from the prototype and predicted from the spec, phases, freeze', 'approve the freeze, after reading the page that says what it locks (`specs/logs/freeze-preview.html`)'],
   ];
 }
 
@@ -1579,6 +2409,11 @@ function specPath(info) {
 function cmdReadiness(p) {
   const state = readState(p);
   const info = projectInfo(p, state);
+  if (isProof(state)) {
+    // The spec stages ran in the main workspace: their logs are not in the copy, and listing them as missing would be false.
+    console.log(`SDD readiness — this workspace is a proof build: its frozen set is a copy of what the main workspace froze, so nothing is made ready for a freeze here (${PROOF_SECTION}). \`sdd.cjs status\` lists the gates of Stage 05.`);
+    return 0;
+  }
   console.log('SDD readiness — distance from a freezable spec set (known gaps only; later stages can find more)');
   console.log(`  stage:   lastCompletedStep=${state.lastCompletedStep} (${state.stepName || '—'})${info.ui ? ' [UI]' : ''}`);
   const { r, ctx } = runCheck(p, { contractsOnly: false });
@@ -1610,10 +2445,12 @@ function cmdReadiness(p) {
   const rounds = swarmRounds(p);
   const over = (n, lim) => (n > lim ? ' ⚠ over budget' : '');
   console.log(`  budget:  interview ${q ? q.length : 0}/${b.interviewQuestions} question(s)${q ? over(q.length, b.interviewQuestions) : ''} · prototype ${versions ? versions.length : 0}/${b.prototypeVersions} version(s)${versions ? over(versions.length, b.prototypeVersions) : ''} · Red Team ${rounds}/${b.swarmRounds} round(s)${over(rounds, b.swarmRounds)}`);
+  const shown = demoReadiness(p, info);
+  if (shown) console.log(`  demo:    ${shown}`);
   const coverage = r.notes.find(n => n.startsWith('coverage:'));
   console.log(`  oracle:  ${coverage || 'no oracle cases yet (Stage 04)'}`);
   const ed = latestReport(p, 'expectdiff-', () => true);
-  if (ed) console.log(`           latest diff-expect "${ed.label}": ${ed.totalCases} compared, ${ed.divergentCases} with gaps${ed.skippedGenerated ? `, ${ed.skippedGenerated} generated skipped` : ''}`);
+  if (ed) console.log(`           latest diff-expect "${ed.label}": ${ed.totalCases} compared, ${ed.divergentCases} with gaps${ed.skippedGenerated ? `, ${ed.skippedGenerated} generated skipped` : ''}${predictionNote(p, ed)}`);
 
   // The user's own questions, verbatim: a policy gap is a decision only they can make; the prototype builds the provisional answer meanwhile.
   const policy = (rows || []).filter(g => g.status === 'open' && g.kind === 'policy');
@@ -1623,6 +2460,14 @@ function cmdReadiness(p) {
   }
   const pendingTags = pendingTagCount(p);
   if (pendingTags) console.log(`  pending:  ${pendingTags} [PENDING-<ROLE>] tag(s) in DECISION_LOG.md (superseded rows not counted) — \`sdd.cjs agenda\` lists them with the open policy gaps`);
+  const on = answersOnFile(p);
+  const answers = on && on.blocks;
+  if (on && on.error) console.log(`  answers:  ${UNREAD(on.error)}`);
+  if (answers) {
+    const [todo, back] = [answersToRecord(answers).length, answersToTakeBack(answers).length];
+    const said = [todo || back ? `${todo} written answer(s) to record and ${back} to take back to whoever wrote them` : null, on.outside ? `${on.outside} line(s) typed outside any question` : null].filter(Boolean);
+    if (said.length) console.log(`  answers:  ${AGENDA_FILE} holds ${said.join(', ')} — \`sdd.cjs agenda --answers\``);
+  }
   const otherOpen = (rows || []).filter(g => g.status === 'open' && g.kind !== 'policy').length;
   if (otherOpen) console.log(`  agent questions: ${otherOpen} open technical/builder/ui/oracle gap(s) — resolved by the swarm via the profile, no user time`);
 
@@ -1651,66 +2496,669 @@ function cmdReadiness(p) {
 
 // ========== agenda, metrics, spec-outline, upgrade ==========
 
-/** The questions only people outside the agent can answer: open policy gaps, and every decision tagged [PENDING-<ROLE>] that no later row supersedes. */
+/**
+ * The questions only people outside the agent can answer: open policy gaps, and every decision tagged
+ * [PENDING-<ROLE>] that no later row supersedes. `items`: the same questions as the form asks them (agenda.cjs),
+ * the product owner's first, then each role's.
+ */
 function agendaData(p) {
   const gaps = (readGaps(p).rows || []).filter(g => g.status === 'open' && g.kind === 'policy');
+  const pending = pendingDecisions(p);
   const byRole = new Map();
-  for (const e of pendingDecisions(p)) {
+  for (const e of pending) {
     for (const role of e.roles) {
       if (!byRole.has(role)) byRole.set(role, []);
       byRole.get(role).push({ id: e.id, title: e.title });
     }
   }
-  return { gaps, byRole };
+  const items = [...gaps.map(g => AG.gapItem(g)), ...[...byRole.keys()].sort().flatMap(role => pending.filter(e => e.roles.includes(role)).map(e => AG.decisionItem(e, role)))];
+  return { gaps, byRole, items };
+}
+
+const AGENDA_FILE = 'specs/logs/agenda.md';
+/** What the form says of where its questions come from and how an answered copy is checked. */
+const AGENDA_SAYS = { sources: `${GAPS_FILE} (open policy rows) and specs/DECISION_LOG.md (\`[PENDING-<ROLE>]\` tags)`, command: 'node specs/.sdd/scripts/sdd.cjs agenda --answers [<file>]', file: AGENDA_FILE };
+/** The states of a written answer that nobody may record as it is: it goes back to its author, or to whoever recorded it otherwise. */
+const ANSWER_REFUSED = ['incomplete', 'changed', 'unknown', 'replaced', 'mismatch'];
+/** The status a policy gap is closed with, by the answer that closes it (_config/gaps-template.md). */
+const CLOSES_AS = { [AG.AGREE]: 'confirmed', [AG.OTHER]: 'resolved', [AG.LATER]: 'deferred' };
+
+/** A copy of the agenda as text. An editor that saves "Unicode" writes UTF-16: read as what it is, not as noise. */
+function readAnswered(file) {
+  const b = fs.readFileSync(file);
+  if (b.length >= 2 && b[0] === 0xFF && b[1] === 0xFE) return b.toString('utf16le');
+  if (b.length >= 2 && b[0] === 0xFE && b[1] === 0xFF) return Buffer.from(b.subarray(0, b.length - (b.length % 2))).swap16().toString('utf16le');
+  return b.toString('utf8');
+}
+
+/** The rows that supersede a decision, directly or through another row, in file order. */
+function supersedingRows(entries, id) {
+  const reached = new Set([id]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const e of entries) {
+      if (reached.has(e.id) || !e.supersedes.some(x => reached.has(x))) continue;
+      reached.add(e.id);
+      grew = true;
+    }
+  }
+  return entries.filter(e => e.id !== id && reached.has(e.id));
+}
+
+/**
+ * An answered copy of the agenda, read against the registers as they are now. One entry per question of the file:
+ * { id, role, line, answered, by, choice, text, why, stands, problems, notes, state, detail }. States:
+ *   blank       no answer: the question stays open
+ *   todo        a complete answer to a question that is still open: to be recorded
+ *   incomplete  an answer that cannot be recorded as written (`problems` say why)
+ *   changed     an answer to a wording that is not the current one
+ *   unknown     an answer to something the registers do not hold as a question for that person
+ *   recorded    the question is closed the way the answer says, by a row that names who answered as they wrote
+ *               their name and whose Choice is what they decided and nothing else (the words after `other:` as
+ *               written; the choice a working assumption keeps)
+ *   apart       the question is closed that way, and no row that closes it does both
+ *   mismatch    (a policy gap) closed with another status than the answer calls for
+ *   replaced    (a working assumption) superseded by a row that still waits for the same role
+ *   closed      the question is closed, and the file holds no complete answer to it
+ * And `loose`: [{ line, text, top }], what was typed in no question (`top`: above the first one); `written`: the copy
+ * against the text the tool wrote ({ sealed, whole, top }, agenda.cjs).
+ * The tool reads; it never writes into such a file, and it records nothing: a row and a spec edit are the agent's.
+ */
+function answersOf(p, file) {
+  const data = agendaData(p);
+  const gapRows = readGaps(p).rows || [];
+  const entries = decisionEntries(p);
+  const superseded = supersededDecisions(p);
+  // Every word of the name as it was written, wherever the row says it: "Legal - Dana Ruiz" is not named by a row
+  // that says "until legal confirms".
+  const naming = (rows, by) => rows.filter(e => AG.namedIn(e.line, by));
+  const ids = rows => rows.map(e => e.id).join(', ');
+  // Closed the way the answer says, by `rows`: which of them names who answered, and which of those holds what was
+  // decided (`kept`: the choice an `agree` keeps, where the registers still show it).
+  const closedBy = (res, j, rows, kept, where) => {
+    const named = naming(rows, j.by);
+    // The cell that says what was chosen is the answer and nothing else: a row whose Choice says "30 days for free
+    // plans", "not 30 days" or "3-4 days" did not record "30 days" or "4 days", and the options a row lists hold
+    // every answer that was open. Where a table has no such column the whole row is searched for the words, as
+    // whole words ("4 days" is not held by "14 days"): a likelihood.
+    const has = (e, words) => (e.choice ? AG.isJust(e.choice, words) : AG.squash(e.line).includes(AG.squash(words)) && (!AG.bare(words) || AG.holdsWords(e.line, words)));
+    const holds = e => (j.choice === AG.OTHER ? has(e, j.text) : !kept || has(e, kept));
+    const full = named.filter(holds);
+    res.state = full.length ? 'recorded' : 'apart';
+    res.detail = full.length ? `${where}${ids(full)}`
+      : named.length ? `${ids(named)} ${named.length === 1 ? 'names' : 'name'} ${AG.nameSought(j.by)}, and ${named.length === 1 ? 'its Choice is' : 'the Choice of none is'} ${named.length === 1 ? 'not ' : ''}${j.choice === AG.OTHER ? 'the answer as written' : `the choice it agrees with ("${kept}")`}`
+        : null;
+    return res;
+  };
+  const text = readAnswered(file);
+  const read = AG.parse(text);
+  const blocks = read.blocks.map(block => {
+    const decision = AG.isDecisionId(block.id);
+    // Whose part of the file the block stands in: a role's, the product owner's, or (a copy without its parts) nobody's.
+    const title = block.section ? block.section.title : '';
+    const partRole = AG.roleOfPart(title);
+    const sectionRole = decision && partRole !== AG.OWNER ? partRole : null;
+    const open = data.items.filter(i => i.id === block.id && (i.kind === 'decision') === decision);
+    // A working assumption: the copy of it this block was written from (its ref), else the one of the role its part of
+    // the file names, else, in a file without such parts, the only one there is. Never another role's.
+    const item = !decision ? open[0] || null : open.find(i => i.ref === block.ref) || (sectionRole ? open.find(i => i.role === sectionRole) : open.length === 1 ? open[0] : null) || null;
+    const j = AG.judge(block, item, { hedges: HEDGES });
+    // `waits`: the other roles the same working assumption is still asked of.
+    const res = { id: block.id, role: item ? item.role : decision ? sectionRole : AG.OWNER, line: block.line, answered: j.answered, by: j.by, choice: j.choice, text: j.text, why: j.why, stands: item ? AG.stands(item) : '', waits: item ? open.filter(i => i.role !== item.role).map(i => i.role) : [], problems: j.problems, notes: j.notes, state: 'blank', detail: '' };
+    if (item && partRole && item.role !== partRole) {
+      // Moved under the name of somebody it was not asked of: whose answer it is cannot be read off the file.
+      const of = role => (role === AG.OWNER ? 'the product owner' : role);
+      if (j.answered) { res.state = 'incomplete'; res.problems = [`it is asked of ${of(item.role)}, and it stands in the part of the file for ${of(partRole)}: an answer is written in the part it was asked in`]; }
+      return res;
+    }
+    if (item) { res.state = !j.answered ? 'blank' : j.changed ? 'changed' : j.complete ? 'todo' : 'incomplete'; return res; }
+    if (open.length > 1) {
+      // A working assumption two roles are asked about, in a part of the file that says for neither.
+      if (j.answered) { res.state = 'incomplete'; res.problems = [`${block.id} waits for ${open.map(i => i.role).join(' and ')}, and the part of the file this answer is in names neither`]; }
+      return res;
+    }
+    const entry = decision ? entries.find(e => e.id === block.id) : null;
+    const gap = decision ? null : gapRows.find(g => g.id === block.id);
+    if (!entry && !gap) {
+      res.state = j.answered ? 'unknown' : 'closed';
+      res.detail = j.answered ? `${decision ? 'specs/DECISION_LOG.md' : GAPS_FILE} holds no ${block.id}` : '';
+      return res;
+    }
+    // The question is no longer on the agenda. What the file holds for it is weighed only when it is a whole answer.
+    if (gap) {
+      if (!j.complete) { res.state = 'closed'; return res; }
+      if (gap.status === 'open') { res.state = 'unknown'; res.detail = `${GAPS_FILE} holds ${gap.id} as a ${gap.kind} gap, not as a policy question`; return res; }
+      if (CLOSES_AS[j.choice] !== gap.status) { res.state = 'mismatch'; res.detail = `${GAPS_FILE} has it \`${gap.status}\`, and \`${j.choice}\` closes it as \`${CLOSES_AS[j.choice]}\``; return res; }
+      const cited = new Set(Object.values(gap).join(' ').match(/\bDEC\d{3}\b/g) || []);
+      const names = new RegExp(`(?<![0-9A-Za-z-])${L.escapeRegex(gap.id)}(?![0-9A-Za-z-])`);
+      const rows = entries.filter(e => cited.has(e.id) || names.test(e.line));
+      closedBy(res, j, rows, '', `${gap.status}, `);
+      if (res.detail === null) res.detail = `${GAPS_FILE} has it \`${gap.status}\`${rows.length ? ` (${ids(rows)})` : ''}, and no decision row that it cites or that names it says ${AG.nameSought(j.by)}`;
+      return res;
+    }
+    if (!res.role && entry.roles.length === 1) res.role = entry.roles[0];
+    const after = supersedingRows(entries, entry.id);
+    const asked = res.role ? [res.role] : entry.roles;
+    const waiting = after.filter(e => !superseded.has(e.id) && e.roles.some(r => asked.includes(r)));
+    if (!j.complete) { res.state = 'closed'; res.detail = waiting.length ? `now ${ids(waiting)}` : ''; return res; }
+    if (!after.length) { res.state = 'unknown'; res.detail = `${entry.id} is not a working assumption that waits for ${res.role || 'an answer'}`; return res; }
+    if (waiting.length) { res.state = 'replaced'; res.detail = `${ids(waiting)} replaced it and ${waiting.length === 1 ? 'waits' : 'wait'} for ${asked.join(', ')}: the answer was to ${entry.id}`; return res; }
+    closedBy(res, j, after, j.choice === AG.AGREE ? entry.choice : '', 'superseded by ');
+    if (res.detail === null) res.detail = `superseded by ${ids(after)}, and no row that does says ${AG.nameSought(j.by)}`;
+    return res;
+  });
+  // One question answered twice in a file (whatever the second answer is worth: which one is meant is its author's
+  // to say), or one working assumption two roles answer differently: no row records both.
+  const todo = blocks.filter(b => b.state === 'todo');
+  const clashes = new Map();
+  for (const b of todo) {
+    const twin = blocks.find(x => x !== b && x.id === b.id && x.role === b.role && x.answered);
+    const rival = todo.find(x => x !== b && x.id === b.id && x.role !== b.role && (x.choice !== b.choice || AG.squash(x.text) !== AG.squash(b.text)));
+    if (twin) clashes.set(b, `answered twice in this file (lines ${Math.min(b.line, twin.line)} and ${Math.max(b.line, twin.line)})`);
+    else if (rival) clashes.set(b, `${b.role} and ${rival.role} answer it differently: one row cannot record both`);
+  }
+  for (const [b, why] of clashes) { b.state = 'incomplete'; b.problems = [why]; }
+  // A role whose answer in this file is the same one no longer waits: one row records both.
+  for (const b of blocks) {
+    const same = blocks.filter(x => x !== b && x.state === 'todo' && b.state === 'todo' && x.id === b.id).map(x => x.role);
+    b.with = b.waits.filter(r => same.includes(r));
+    b.waits = b.waits.filter(r => !same.includes(r));
+  }
+  // What was typed outside every question: in a part of the file, or above the first one. There the head of the
+  // form is told from what was typed by following it line by line; a copy whose seal says the head is untouched
+  // needs no telling.
+  const written = AG.asWritten(text);
+  const typed = written.sealed && written.top ? [] : AG.typedOnTop(read.top, AGENDA_SAYS);
+  return { blocks, loose: [...typed.map(t => ({ ...t, top: true })), ...read.loose], written };
+}
+
+/**
+ * What was written in the file (specs/logs/agenda.md): { blocks, outside } (the entries of answersOf, and how many
+ * lines stand in no question), null where nobody wrote in it, { error } where it is there and cannot be read.
+ * Unread is not the same as empty: `check` says so and goes on, and Stage 04, which is there so that no written
+ * decision is frozen out, does not pass on it. A file that holds no question (the list an earlier pipeline derived,
+ * a note somebody kept under that name) is no form: nothing in it is an answer, and nothing is said of it here.
+ */
+function answersOnFile(p) {
+  const f = path.join(p.root, AGENDA_FILE);
+  if (!exists(f)) return null;
+  try {
+    if (AG.asWritten(readAnswered(f)).whole) return null; // as the tool wrote it: nobody wrote in it
+    const { blocks, loose } = answersOf(p, f);
+    return blocks.some(b => b.answered) || (blocks.length && loose.length) ? { blocks, outside: loose.length } : null;
+  } catch (e) { return { error: String(e && e.message ? e.message : e).split('\n')[0] }; }
+}
+const UNREAD = error => `${AGENDA_FILE} cannot be read (${error}): whether it holds a written answer is not known`;
+
+const answersToRecord = blocks => blocks.filter(b => b.state === 'todo');
+const answersToTakeBack = blocks => blocks.filter(b => ANSWER_REFUSED.includes(b.state));
+/** Something written under a question that is closed, and no whole answer: nothing to record or take back, and not dropped. */
+const answersLate = blocks => blocks.filter(b => b.state === 'closed' && b.answered);
+
+/** `check`: answers somebody wrote down, and nothing came of them yet. */
+function answersReport(p, r) {
+  const on = answersOnFile(p);
+  if (!on) return;
+  if (on.error) { r.warn(UNREAD(on.error)); return; }
+  const todo = answersToRecord(on.blocks);
+  const back = answersToTakeBack(on.blocks);
+  const said = [
+    todo.length ? `${todo.length} written answer(s) not recorded yet (${idList(todo.map(b => b.id))})` : null,
+    back.length ? `${back.length} to take back to whoever wrote ${back.length === 1 ? 'it' : 'them'} (${idList(back.map(b => b.id))})` : null,
+    answersLate(on.blocks).length ? `${answersLate(on.blocks).length} written under a question that is closed (${idList(answersLate(on.blocks).map(b => b.id))})` : null,
+    on.outside ? `${on.outside} line(s) typed outside any question` : null,
+  ].filter(Boolean);
+  if (said.length) r.warn(`${AGENDA_FILE}: ${said.join(', ')} — \`sdd.cjs agenda --answers\` ${todo.length || back.length ? 'says what each becomes' : 'shows them'}`);
+}
+
+/**
+ * Stage 04: a decision somebody wrote down is in the spec that is about to be frozen, or it went back to them.
+ * No line where no answered agenda is on file.
+ */
+function answersGate(p) {
+  const on = answersOnFile(p);
+  if (!on) return null;
+  if (on.error) return [false, `${UNREAD(on.error)} — a file that is no agenda does not belong under that name`];
+  const { blocks } = on;
+  const open = blocks.filter(b => b.state === 'todo' || b.state === 'mismatch');
+  if (open.length) return [false, `${AGENDA_FILE}: ${open.length} written answer(s) not recorded as written (${idList(open.map(b => b.id))}) — record each, or take it back to its author (\`sdd.cjs agenda --answers\` says which)`];
+  const back = answersToTakeBack(blocks);
+  const apart = blocks.filter(b => b.state === 'apart');
+  return [true, `${AGENDA_FILE}: no written answer is left unrecorded (${blocks.filter(b => b.state === 'recorded').length} recorded${apart.length ? `; ${apart.length} closed apart from the file: ${idList(apart.map(b => b.id))}` : ''}${back.length ? `; ${back.length} could not be used as written: ${idList(back.map(b => b.id))}` : ''}${on.outside ? `; ${on.outside} line(s) typed outside any question` : ''})`];
+}
+
+/** What a complete answer becomes, in the order it is done. The words are for the agent: the tool writes none of it. */
+function recordAs(b) {
+  if (AG.isDecisionId(b.id)) {
+    const tags = roles => roles.map(r => `[PENDING-${r}]`).join(' ');
+    return `a new row that says \`supersedes ${b.id}\`, ${b.choice === AG.AGREE ? 'with the same choice' : 'with these words as its choice'}, without ${tags([b.role, ...b.with])}${b.with.length ? ` (one row for the ${b.with.length + 1} answers)` : ''}${b.waits.length ? ` and still with ${tags(b.waits)} (not answered yet)` : ''}${b.choice === AG.AGREE ? '' : '; then the spec edit it asks for'}`;
+  }
+  if (b.choice === AG.LATER) return `a decision row that moves it out of the slice, SPEC §1, then ${GAPS_FILE} ${b.id} → deferred, citing the row`;
+  return `a decision row with ${b.choice === AG.AGREE ? 'what is shown' : 'these words'} as its choice, the SPEC sentence that pins it, then ${GAPS_FILE} ${b.id} → ${b.choice === AG.AGREE ? 'confirmed' : 'resolved'}, citing the row`;
+}
+
+/** `agenda --answers [F]`: an answered copy, answer by answer. Exit 1 while one of them cannot be used as written. */
+function cmdAgendaAnswers(p, args) {
+  const given = typeof args.flags.answers === 'string' ? args.flags.answers : null;
+  const file = given ? [path.resolve(given), path.resolve(p.root, given)].find(exists) : path.join(p.root, AGENDA_FILE);
+  if (!file || !exists(file)) fail(given ? `agenda --answers: no such file: ${given}` : `agenda --answers: no ${AGENDA_FILE} (\`sdd.cjs agenda --write\` writes it; an answered copy kept elsewhere is named after --answers)`);
+  if (!fs.statSync(file).isFile()) fail(`agenda --answers: not a file: ${given || AGENDA_FILE}`);
+  const shown = L.rel(p.root, file).startsWith('..') ? file : L.rel(p.root, file);
+  const { blocks, loose, written } = answersOf(p, file);
+  if (!blocks.length) {
+    console.log(`✗ ${shown} holds no question of an agenda: an answered copy is the file \`sdd.cjs agenda --write\` writes (${AGENDA_FILE}), with the answers written into it`);
+    return 1;
+  }
+  const of = (...states) => blocks.filter(b => states.includes(b.state));
+  const todo = answersToRecord(blocks);
+  const back = answersToTakeBack(blocks);
+  const recorded = of('recorded');
+  const apart = of('apart');
+  const blank = of('blank');
+  const closed = of('closed');
+  const pad = blocks.reduce((n, b) => Math.max(n, b.id.length), 0);
+  const name = (b, more) => { const said = [b.role && b.role !== AG.OWNER ? b.role : null, more].filter(Boolean); return `${b.id}${said.length ? ` (${said.join('; ')})` : ''}`; };
+  const tag = b => `${b.id.padEnd(pad)}${b.role && b.role !== AG.OWNER ? ` (${b.role})` : ''}`;
+  const who = b => (b.by ? `, by ${b.by}` : '');
+  const what = b => (b.choice === AG.OTHER ? `other: "${b.text}"` : b.choice === AG.AGREE && b.stands ? `agree: ${b.stands}` : b.choice || 'an answer');
+  console.log(`Answers in ${shown}, last saved ${fs.statSync(file).mtime.toISOString().slice(0, 10)}: ${blocks.length} question(s) in the file, ${blocks.filter(b => b.answered).length} answered`);
+  for (const b of todo) {
+    console.log(`  ✓ ${tag(b)}  ${what(b)}${who(b)}${b.why ? ` — why: "${b.why}"` : ''}`);
+    console.log(`      → ${recordAs(b)}`);
+    for (const n of b.notes) console.log(`      ⚠ ${n} — settled with its author before it is recorded`);
+  }
+  for (const b of back) {
+    const why = b.state === 'incomplete' ? `not a complete answer${who(b)}: ${b.problems.join('; ')}` : b.state === 'changed' ? `${b.problems.join('; ')}${who(b)}` : `${what(b)}${who(b)} — ${b.detail}`;
+    console.log(`  ✗ ${tag(b)}  ${why}`);
+  }
+  for (const b of recorded) console.log(`  ✓ ${tag(b)}  ${what(b)}${who(b)} — recorded: ${b.detail}`);
+  for (const b of apart) console.log(`  ⚠ ${tag(b)}  ${what(b)}${who(b)} — ${b.detail}: is this answer the one that was recorded?`);
+  if (blank.length) console.log(`  · no answer: ${blank.map(b => name(b)).join(', ')} — still open, to be asked again (in the conversation: one per message)`);
+  const silent = closed.filter(b => !b.answered);
+  if (silent.length) console.log(`  · no longer asked, and no complete answer to it here: ${silent.map(b => name(b, b.detail)).join(', ')}`);
+  // Something was written under a question that is closed: it is no answer, and it is not dropped.
+  const late = answersLate(blocks);
+  for (const b of late) console.log(`  ⚠ ${tag(b)}  no longer asked${b.detail ? ` (${b.detail})` : ''}, and what is written under it is no complete answer${who(b)}: ${b.problems.join('; ')} — its author is told how the question was closed`);
+  // What was typed where the form has no place for it: no answer can claim it, and it is not dropped.
+  for (const l of loose) console.log(`  ⚠ line ${l.line} is ${l.top ? 'above the questions and in none' : 'in no question'}: "${l.text.length > 120 ? `${l.text.slice(0, 119)}…` : l.text}" — its author says which answer it belongs to, before that answer is recorded`);
+  if (written.sealed && !written.top && !loose.some(l => l.top)) console.log('  ⚠ the text above the first question is not as it was written (a line of it is gone or changed), and nothing typed was found there — read it');
+  if (todo.length) {
+    const next = `DEC${String(Math.max(0, ...decisionEntries(p).map(e => Number(e.id.slice(3)))) + 1).padStart(3, '0')}`;
+    console.log(`\nTo record an answer (next free id: ${next}): the Choice of its row is what was decided and nothing else (the words after \`other:\` as they were written), its Rationale names who answered, as they wrote their name, and says it was answered in writing, and the spec is edited in the same step. Their words are the decision: nothing is added to them, softened, or chosen for them. Then this command again: each of these lines reads \`recorded\`.`);
+  }
+  if (back.length) console.log(`${todo.length ? '' : '\n'}A line marked ✗ is recorded by nobody and completed by nobody: it goes back to its author as it is (in the conversation: that one question, in a message of its own).`);
+  console.log(`→ ${todo.length} to record, ${back.length} to take back, ${recorded.length} recorded${apart.length ? `, ${apart.length} closed apart from this file` : ''}, ${blank.length} without an answer${late.length ? `, ${late.length} written under a question that is closed` : ''}${loose.length ? `, ${loose.length} line(s) in no question` : ''}`);
+  return back.length ? 1 : 0;
 }
 
 function cmdAgenda(p, args) {
-  const { gaps, byRole } = agendaData(p);
-  const L_ = [];
-  L_.push('# Agenda — questions for people outside the pipeline');
-  L_.push('');
-  L_.push(`Derived by \`sdd.cjs agenda\` on ${new Date().toISOString().slice(0, 10)} from ${GAPS_FILE} (open policy rows) and specs/DECISION_LOG.md (\`[PENDING-<ROLE>]\` tags). Regenerate, do not edit; an answer becomes a DECISION_LOG entry (a new row whose text says \`supersedes DECnnn\`, naming the pending row) and a spec edit, which removes the item from the next run.`);
-  L_.push('');
-  L_.push(`## Open policy questions for the product owner (${gaps.length})`);
-  L_.push('');
-  if (gaps.length) {
-    L_.push('| Gap | Question | Provisional answer (what the prototype does) |');
-    L_.push('|---|---|---|');
-    for (const g of gaps) L_.push(`| ${g.id} | ${g.gap} | ${g['draft assumption'] || ''} |`);
-  } else L_.push('none');
-  for (const [role, rows] of [...byRole.entries()].sort()) {
-    L_.push('');
-    L_.push(`## Working assumptions pending ${role} (${rows.length})`);
-    L_.push('');
-    L_.push('| Decision | Working assumption (tagged row) |');
-    L_.push('|---|---|');
-    for (const r of rows) L_.push(`| ${r.id} | ${r.title.replace(/\|/g, '\\|')} |`);
+  if (args.flags.answers !== undefined) return cmdAgendaAnswers(p, args);
+  const { gaps, byRole, items } = agendaData(p);
+  const text = AG.render({
+    date: new Date().toISOString().slice(0, 10),
+    items,
+    ...AGENDA_SAYS,
+  });
+  if (!args.flags.write) { process.stdout.write(text); return 0; }
+  const f = path.join(p.root, AGENDA_FILE);
+  // The file is written over only as the tool wrote it (its last line says so, agenda.cjs), or as the earlier
+  // pipeline derived it. Anything else somebody wrote in, and it is theirs: while an answer in it waits to be
+  // recorded the command refuses; once none does, the copy is kept under a name of its own.
+  if (exists(f) && !fs.statSync(f).isFile()) fail(`agenda --write: ${AGENDA_FILE} is not a file`);
+  const before = exists(f) ? readAnswered(f) : '';
+  const derived = /Regenerate, do not edit/.test(before) && !AG.parse(before).blocks.length;
+  if (before.trim() && !derived && !AG.asWritten(before).whole) {
+    const { blocks, loose } = answersOf(p, f);
+    const todo = answersToRecord(blocks);
+    if (todo.length) {
+      console.log(`✗ ${AGENDA_FILE} holds ${todo.length} written answer(s) that are not recorded yet (${idList(todo.map(b => b.id))}): \`sdd.cjs agenda --answers\` says what each becomes. Record them, then write the agenda again; the file is written over by no command while it holds one.`);
+      return 1;
+    }
+    const answered = blocks.some(b => b.answered);
+    const day = new Date().toISOString().slice(0, 10);
+    let kept = null;
+    for (let n = 1; !kept; n++) {
+      const to = path.join(p.logs, `agenda-${answered ? 'answered' : 'kept'}-${day}${n > 1 ? `-${n}` : ''}.md`);
+      if (!exists(to)) { fs.renameSync(f, to); kept = to; }
+    }
+    const back = answersToTakeBack(blocks);
+    console.log(answered
+      ? `Kept the answered copy as ${L.rel(p.root, kept)}: ${blocks.filter(b => b.state === 'recorded').length} answer(s) recorded${blocks.some(b => b.state === 'apart') ? `, ${blocks.filter(b => b.state === 'apart').length} closed apart from the file` : ''}${back.length ? `, ${back.length} that could not be used as written (${idList(back.map(b => b.id))}: asked again in the new file where still open)` : ''}${loose.length ? `, ${loose.length} line(s) in no question` : ''}`
+      : `Kept the earlier copy as ${L.rel(p.root, kept)}: it is not as the tool wrote it, and it holds no answer${loose.length ? ` (${loose.length} line(s) in no question)` : ''}`);
   }
-  if (!byRole.size) { L_.push(''); L_.push('No decision carries a `[PENDING-<ROLE>]` tag that a later row has not superseded.'); }
-  const text = L_.join('\n') + '\n';
-  if (args.flags.write) {
-    const f = path.join(p.logs, 'agenda.md');
-    fs.mkdirSync(p.logs, { recursive: true });
-    fs.writeFileSync(f, text);
-    console.log(`Wrote ${L.rel(p.root, f)}: ${gaps.length} open policy gap(s), ${[...byRole.values()].reduce((a, b) => a + b.length, 0)} pending decision(s) across ${byRole.size} role(s)`);
-  } else process.stdout.write(text);
+  fs.mkdirSync(p.logs, { recursive: true });
+  fs.writeFileSync(f, text);
+  console.log(`Wrote ${L.rel(p.root, f)}: ${gaps.length} open policy gap(s), ${[...byRole.values()].reduce((a, b) => a + b.length, 0)} pending decision(s) across ${byRole.size} role(s)`);
   return 0;
 }
 
-/** One row per transition with its recorded metrics: where the time went, comparable across slices and projects. */
+/** A span of time in its two largest units (42s, 12m 5s, 1h 12m, 2d 3h): the oracle says the time of a run the same way. */
+const span = L.span;
+
+const ORACLE_ORDER = ['demo', 'record', 'mechanical', 'run', 'repeat', 'unnoticed', 'diff-expect', 'diff-ui', 'diff'];
+/** `{ run: { n, red, ms }, … }` as one pair per command, in the order a slice uses them: ['run 14', '(9 not green, 5m 2s)']. */
+function oracleParts(o) {
+  const rank = c => (ORACLE_ORDER.indexOf(c) + 1) || ORACLE_ORDER.length + 1;
+  return Object.keys(o || {}).sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
+    .map(c => [`${c} ${o[c].n}`, `(${o[c].red ? `${o[c].red} not green, ` : ''}${span(o[c].ms)})`]);
+}
+/** The same in one line: `run 14 (9 not green, 5m 2s) · repeat 1 (40s)`. '' when the oracle wrote no report. */
+const oracleLine = o => oracleParts(o).map(part => part.join(' ')).join(' · ');
+const oracleTotal = o => Object.values(o || {}).reduce((a, x) => ({ n: a.n + x.n, ms: a.ms + x.ms }), { n: 0, ms: 0 });
+/** The sums a transition kept, read from a log anyone can have written: the commands with counts, and null where there are none to read. */
+function keptOracle(o) {
+  if (!L.isPlainObject(o)) return null;
+  const count = x => (Number.isFinite(x) && x > 0 ? x : 0);
+  return Object.fromEntries(Object.entries(o).filter(([cmd, sums]) => /^[a-z][a-z-]*$/.test(cmd) && L.isPlainObject(sums))
+    .map(([cmd, sums]) => [cmd, { n: count(sums.n), red: count(sums.red), ms: count(sums.ms) }]));
+}
+
+/**
+ * The transitions with what each stage took. `elapsedMs`: wall-clock from the previous transition to this one,
+ * waiting included; null where no start is recorded, which is the first transition and the one after a certification
+ * (when the next change began is written nowhere). A proof build's transition names its own start (`since`: when
+ * `export` opened the stage, proofOpenedAt). `iteration` counts from 1 and goes up after a certification.
+ * `oracle`: what the oracle wrote a report for in that time (null: recorded before the tools kept activity.jsonl).
+ */
+function timeline(p) {
+  const ts = readTransitions(p).filter(L.isPlainObject);
+  let iteration = 0;
+  return ts.map((t, i) => {
+    const prev = ts[i - 1];
+    const opens = !prev || prev.lastCompletedStep >= 7;
+    if (opens) iteration++;
+    const since = typeof t.since === 'string' ? Date.parse(t.since) : NaN;
+    const ms = Number.isFinite(since) ? Date.parse(t.ts) - since : opens ? NaN : Date.parse(t.ts) - Date.parse(prev.ts);
+    return { ...t, iteration, elapsedMs: Number.isFinite(ms) && ms >= 0 ? ms : null, oracle: keptOracle(t.metrics && t.metrics.oracle) };
+  });
+}
+
+/**
+ * The stage in progress: how long since it began (null: no start is recorded) and what the oracle wrote since.
+ * It began at the last transition; in a proof build, when `export` opened it (`since: 'export'`).
+ */
+function inProgress(p, rows, next, state) {
+  if (!next) return null;
+  const last = rows[rows.length - 1];
+  const exported = proofOpenedAt(state);
+  const from = exported || (last && !(last.lastCompletedStep >= 7) ? last.ts : null);
+  const ms = from ? Date.now() - Date.parse(from) : NaN;
+  return { stage: next, name: L.STAGES[next].name, elapsedMs: Number.isFinite(ms) && ms >= 0 ? ms : null, since: exported ? 'export' : 'transition', oracle: oracleActivity(p, from || (last ? last.ts : null)) };
+}
+/** "2h since the last transition", "2h since this workspace was exported", or '' where no start is recorded. */
+const sinceWhen = now => (now.elapsedMs === null ? '' : `${span(now.elapsedMs)} since ${now.since === 'export' ? 'this workspace was exported' : 'the last transition'}`);
+/** Where a stage's time is counted from, for a legend: the previous transition, or in a proof build the export. */
+const ELAPSED_FROM = proof => (proof ? 'the export that opened the stage in this workspace to its transition' : 'the previous transition to this one');
+/**
+ * When the one stage of a proof build began: the export of its workspace, or the resync that reopened a finished
+ * build (`stageOpenedAt`; a workspace of an earlier pipeline has the moment of its last export as `timestamp`).
+ * null in every other workspace, and where the state file names no moment.
+ */
+function proofOpenedAt(state) {
+  if (!isProof(state)) return null;
+  const at = typeof state.stageOpenedAt === 'string' ? state.stageOpenedAt : state.timestamp;
+  return typeof at === 'string' && Number.isFinite(Date.parse(at)) ? at : null;
+}
+
+/** One row per transition: what the stage took (time, the oracle's commands) and its recorded counts, comparable across slices and projects. */
 function cmdMetrics(p) {
-  const ts = readTransitions(p);
-  if (!ts.length) { console.log('No transitions yet (specs/logs/transitions.jsonl).'); return 0; }
-  const cols = ['interviewQuestions', 'prototypeVersions', 'swarmRounds', 'gapsOpen', 'gapsDeferred', 'rulings', 'declaredOutcomes', 'cases', 'probes'];
-  const short = { interviewQuestions: 'quest', prototypeVersions: 'vers', swarmRounds: 'rounds', gapsOpen: 'open', gapsDeferred: 'defer', rulings: 'rulings', declaredOutcomes: 'outcomes', cases: 'cases', probes: 'probes' };
-  const rows = ts.map(t => [String(t.ts || '').slice(0, 10), String(t.completed || '').slice(0, 24), t.approvedBy ? 'yes' : '', ...cols.map(c => (t.metrics && t.metrics[c] !== undefined ? String(t.metrics[c]) : '·'))]);
-  const head = ['date', 'stage completed', 'accepted', ...cols.map(c => short[c])];
+  const ts = timeline(p);
+  const state = readState(p);
+  const now = inProgress(p, ts, nextStage(state, projectInfo(p, state)), state);
+  const progress = `In progress: ${now ? `${now.name}${sinceWhen(now) ? `, ${sinceWhen(now)}` : ''}; the oracle so far: ${oracleLine(now.oracle) || 'no report written'}.` : ''}`;
+  if (!ts.length) {
+    console.log('No transitions yet (specs/logs/transitions.jsonl).');
+    // A stage that has a start, or that the oracle already ran in, has something to say before its first transition.
+    if (now && (now.elapsedMs !== null || oracleLine(now.oracle))) console.log(progress);
+    return 0;
+  }
+  const cols = ['interviewQuestions', 'prototypeVersions', 'swarmRounds', 'gapsOpen', 'gapsDeferred', 'rulings', 'declaredOutcomes', 'cases', 'probes', 'mechanicalFound'];
+  const short = { interviewQuestions: 'quest', prototypeVersions: 'vers', swarmRounds: 'rounds', gapsOpen: 'open', gapsDeferred: 'defer', rulings: 'rulings', declaredOutcomes: 'outcomes', cases: 'cases', probes: 'probes', mechanicalFound: 'mech' };
+  const reports = (o, cmd) => String((o[cmd] || { n: 0 }).n);
+  const took = t => [span(t.elapsedMs), ...(t.oracle ? [span(oracleTotal(t.oracle).ms), reports(t.oracle, 'run'), reports(t.oracle, 'diff-expect')] : ['·', '·', '·'])];
+  const rows = ts.map(t => [String(t.ts || '').slice(0, 10), String(t.completed || '').slice(0, 24), ...took(t), t.approvedBy ? 'yes' : '', ...cols.map(c => (t.metrics && t.metrics[c] !== undefined ? String(t.metrics[c]) : '·'))]);
+  const head = ['date', 'stage completed', 'elapsed', 'oracle', 'runs', 'diffs', 'accepted', ...cols.map(c => short[c])];
   const widths = head.map((h, i) => Math.max(h.length, ...rows.map(r => r[i].length)));
   const fmt = r => r.map((c, i) => c.padEnd(widths[i])).join('  ');
   console.log(fmt(head));
   console.log(widths.map(w => '-'.repeat(w)).join('  '));
   rows.forEach(r => console.log(fmt(r)));
-  console.log('\nquest = interview questions · vers = prototype versions · rounds = Red Team rounds this iteration · open/defer = GAPS.md rows · outcomes = declared operation outcomes · cases/probes = oracle cases');
+  console.log('\nquest = interview questions · vers = prototype versions · rounds = Red Team rounds this iteration · open/defer = GAPS.md rows · outcomes = declared operation outcomes · cases/probes = oracle cases · mech = profile cases that did not pass in the first mechanical pass of the iteration (Stage 03)');
+  console.log('elapsed = wall-clock time from ' + ELAPSED_FROM(isProof(state)) + ', waiting included (· = no start is recorded: the first stage of an iteration) · oracle = how long the oracle\'s commands ran in that time · runs = `oracle.cjs run` · diffs = `oracle.cjs diff-expect`: each one a report the oracle wrote (specs/logs/activity.jsonl; · = a transition recorded before the tools kept it)');
+
+  // What the current iteration took so far, with the oracle's commands per stage.
+  const cur = ts.filter(t => t.iteration === ts[ts.length - 1].iteration);
+  const timed = cur.filter(t => t.elapsedMs !== null);
+  // A transition recorded before the tools kept the diary says nothing of the oracle: it is left out of the sum, and the line says so.
+  const kept = cur.filter(t => t.oracle);
+  const ranFor = !kept.length ? 'what the oracle ran in it was not recorded'
+    : `the oracle ran ${span(kept.reduce((a, t) => a + oracleTotal(t.oracle).ms, 0))}${kept.length < cur.length ? ` in the ${kept.length} of them that recorded it` : ''}`;
+  console.log(`\nThis iteration (${cur.length} transition(s) since ${String(cur[0].ts).slice(0, 10)}): ${timed.length ? `${span(timed.reduce((a, t) => a + t.elapsedMs, 0))} over the ${timed.length} stage(s) with a recorded start` : 'no stage with a recorded start yet'}; ${ranFor}.`);
+  for (const t of cur) if (oracleLine(t.oracle)) console.log(`  ${t.completed}: ${oracleLine(t.oracle)}`);
+  if (now) console.log(progress);
+  return 0;
+}
+
+// ========== proof-facts: what one build leaves open ==========
+
+const FACTS_CMD = 'node specs/.sdd/scripts/sdd.cjs proof-facts';
+const FACTS_HEADER = ['What one build leaves open', 'As the tools recorded it'];
+/** The rows in the order they are printed: the key a program reads (--json) and the label the report carries. */
+const FACT_ROWS = [['changes', 'Spec changes after the freeze'], ['diff', 'Interpretation diff'], ['unnoticed', 'What no case would notice'], ['prediction', 'Spec-only prediction'], ['author', 'Spec-only author']];
+
+/** Words a person wrote (a reason, a label, a name) as part of one table cell: one line, no cell or code mark, at most `max` characters. */
+function cellText(s, max = 60) {
+  const t = String(s === undefined || s === null ? '' : s).replace(/[|`\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+}
+
+/** Every lock of the project, oldest first: the freezes the lock file keeps as its history, then the lock itself. */
+function lockList(p) {
+  let lock = null;
+  if (exists(p.lock)) { try { lock = L.readJson(p.lock); } catch { lock = null; } }
+  if (!L.isPlainObject(lock)) return [];
+  return [...(Array.isArray(lock.history) ? lock.history : []), lock].filter(L.isPlainObject)
+    .map(l => ({ version: l.lockVersion, at: typeof (l.frozenAt || l.createdAt) === 'string' ? l.frozenAt || l.createdAt : null, reason: typeof l.reason === 'string' ? l.reason : '' }))
+    .filter(l => Number.isInteger(l.version))
+    .sort((a, b) => a.version - b.version);
+}
+
+/**
+ * The class a Spec Change Request states in its field table (00_backprop/CONTEXT.md §3), as "A′", "B" … "E".
+ * null while the row is missing or still lists the choices of the template ("A′ / B / C / D / E").
+ */
+function scrClass(text) {
+  const row = String(text).match(/^\s*\|\s*[*_`]*Class[*_`]*\s*\|([^|\n]*)\|/mi);
+  if (!row) return null;
+  const c = row[1].replace(/[*`_]/g, '').trim().match(/^([A-E])([′'’]?)(?![A-Za-z′'’])(\s*\/\s*[A-E])?/);
+  return !c || c[3] ? null : c[1] + (c[2] ? '′' : '');
+}
+
+/**
+ * The iteration a decision reads: the one in progress, or the last one when it has just been certified.
+ * → its transitions, and when the iteration before it was certified (null: there was none).
+ */
+function iterationWindow(p) {
+  const rows = timeline(p);
+  const n = rows.length ? rows[rows.length - 1].iteration : 0;
+  const before = rows.filter(r => r.iteration < n).pop();
+  return { rows: rows.filter(r => r.iteration === n), certifiedBefore: before && typeof before.ts === 'string' ? before.ts : null };
+}
+
+/**
+ * What one build leaves open, in five rows of what the tools recorded: what a user weighs when deciding whether to
+ * ask for a proof build, a second build made from the frozen set alone and compared with this one
+ * (07_verification_before_completion/CONTEXT.md §L2). Counts and where each comes from, never a score: no gate
+ * refuses a value, and Stage 07 only holds the report to these rows (proofFactsGate).
+ *   → { rows: [{ key, label, text }], data: the same as values a program reads }
+ */
+function proofFacts(p) {
+  const at = t => (typeof t === 'string' ? Date.parse(t) : NaN);
+  const count = x => (Number.isFinite(x) && x >= 0 ? x : 0);
+  const { rows: cur, certifiedBefore } = iterationWindow(p);
+  const text = {};
+  const data = {};
+
+  // 1. How often the frozen set had to change after this slice was frozen, and the change requests no freeze applied.
+  const locks = lockList(p);
+  const scrs = changeRequests(p).map(s => ({ id: s.id, class: scrClass(s.text) }));
+  const named = reason => [...new Set((reason.match(/SCR-[\w.-]*\w/gi) || []).map(id => id.replace(/\.md$/i, '')))];
+  const scrOf = id => scrs.find(s => s.id.toLowerCase() === id.toLowerCase()) || null;
+  const cite = id => { const s = scrOf(id); return `${s ? s.id : id} (${!s ? 'no file in specs/changes/' : s.class ? `class ${s.class}` : 'class not stated'})`; };
+  if (!locks.length) {
+    text.changes = 'nothing is frozen yet (no specs/spec.lock.json)';
+    data.changes = null;
+  } else {
+    // The slice was frozen by the first Stage 04 of this iteration. A change made without one (Class 0, Class 2)
+    // starts from the lock that was certified before it.
+    const first04 = cur.find(r => r.completed === L.STAGES['04'].name);
+    const anchor = at(first04 ? first04.ts : certifiedBefore);
+    const upTo = Number.isFinite(anchor) ? locks.filter(l => at(l.at) <= anchor).pop() : null;
+    const base = upTo || locks[0];
+    const why = !upTo ? 'first' : first04 ? 'slice' : 'certified';
+    const after = locks.filter(l => l.version > base.version);
+    const said = { slice: 'which froze this slice', certified: 'certified before this change', first: 'the first (specs/logs/transitions.jsonl names no freeze of this slice)' }[why];
+    const baseText = `lock v${base.version}${base.at ? ` (${base.at.slice(0, 10)})` : ''}, ${said}`;
+    const one = l => `v${l.version} ${named(l.reason).length ? named(l.reason).map(cite).join(', ') : `"${cellText(l.reason) || 'no reason given'}"`}`;
+    const applied = new Set(locks.flatMap(l => named(l.reason)).map(id => id.toLowerCase()));
+    const loose = scrs.filter(s => !applied.has(s.id.toLowerCase()));
+    const drafts = !scrs.length ? 'no Spec Change Request in specs/changes/'
+      : loose.length ? `${loose.length} Spec Change Request(s) that no freeze names: ${idList(loose.map(s => cite(s.id)), 8)}`
+        : `each of the ${scrs.length} Spec Change Request(s) in specs/changes/ is named by a freeze`;
+    text.changes = `${after.length ? `${after.length} re-freeze(s) after ${baseText}: ${after.map(one).join(' · ')}` : `none after ${baseText}`}; ${drafts}`;
+    data.changes = {
+      base: { lockVersion: base.version, frozenAt: base.at, why },
+      refreezes: after.map(l => ({ lockVersion: l.version, frozenAt: l.at, reason: l.reason, requests: named(l.reason).map(id => ({ id: (scrOf(id) || { id }).id, class: (scrOf(id) || {}).class || null, file: !!scrOf(id) })) })),
+      requestFiles: scrs.length,
+      unnamed: loose,
+    };
+  }
+
+  if (!exists(p.cases)) {
+    const none = 'not applicable: this project has no oracle cases (specs/fixtures/cases)';
+    Object.assign(text, { diff: none, unnoticed: none, prediction: none, author: none });
+    Object.assign(data, { diff: null, unnoticed: null, prediction: null, author: null });
+  } else {
+    const fixturesHash = L.hashTree(p.cases);
+    const rep = latestReport(p, 'expectdiff-', x => L.isPlainObject(x) && (x.aHash === fixturesHash || x.bHash === fixturesHash));
+
+    // 2. Two readings of the spec, compared on the frozen cases; and how often the comparison found gaps on the way.
+    const runs = L.readActivity(p).filter(a => a.tool === 'oracle' && a.cmd === 'diff-expect' && Number.isFinite(at(a.ts)) && !(at(a.ts) <= at(certifiedBefore)));
+    const red = runs.map(a => count(a.failing)).filter(n => n > 0);
+    // "On record": the oracle keeps its diary from this pipeline on, so a run of before it is in no count.
+    const history = !runs.length ? 'runs of it on record in this iteration: none (specs/logs/activity.jsonl)'
+      : `runs of it on record in this iteration (every label): ${runs.length}, ${red.length} of them with gaps${red.length ? ` (in ${idList(red, 12)} case(s))` : ''}`;
+    if (!rep) {
+      text.diff = `none on the frozen cases as they are now (oracle.cjs diff-expect, with specs/fixtures/cases as one side); ${history}`;
+      data.diff = { report: null, runs: runs.length, runsWithGaps: red };
+    } else {
+      const gaps = Array.isArray(rep.gaps) ? rep.gaps.length : 0;
+      const file = `specs/logs/oracle/expectdiff-${cellText(rep.label === undefined ? 'latest' : rep.label)}.json`;
+      text.diff = `${count(rep.totalCases)} case(s) read by two authors, ${gaps} gap(s) left${gaps ? ` in ${count(rep.divergentCases)} of them` : ''} (${file}, ${cellText(rep.finishedAt)}); ${history}`;
+      data.diff = { report: file, finishedAt: rep.finishedAt || null, cases: count(rep.totalCases), gaps, casesWithGaps: count(rep.divergentCases), runs: runs.length, runsWithGaps: red };
+    }
+
+    // 3. What a build could answer otherwise and still pass every case.
+    const un = latestReport(p, 'unnoticed-', x => L.isPlainObject(x) && x.mode === 'unnoticed' && x.target === 'default');
+    if (!un || !L.isPlainObject(un.alterations)) {
+      text.unnoticed = 'not listed: oracle.cjs unnoticed wrote no report (specs/logs/oracle/unnoticed-default.json)';
+      data.unnoticed = null;
+    } else {
+      const a = un.alterations;
+      const lines = Array.isArray(un.unnoticed) ? un.unnoticed.length : 0;
+      const current = un.fixturesHash === fixturesHash && exists(p.oracleConfig) && un.configHash === L.hashTree(p.oracleConfig);
+      const c = L.isPlainObject(un.cases) ? un.cases : {};
+      const without = Array.isArray(c.withoutResponses) ? c.withoutResponses.length : 0;
+      const skipped = Array.isArray(c.skipped) ? c.skipped.length : 0;
+      text.unnoticed = `${count(a.unnoticed)} of ${count(a.tried)} alteration(s) of the responses a build gave would pass every case${lines ? `, in ${lines} line(s)` : ''}; ${count(a.leftAsDeclaredFree)} more left alone as declared free (specs/logs/oracle/unnoticed-default.json, ${cellText(un.createdAt)})`
+        + (current ? '' : '; that list was made for other cases or another oracle.config.json than the frozen ones')
+        + (un.complete === false ? `; incomplete: ${without} case(s) without kept responses, ${skipped} skipped` : '');
+      data.unnoticed = { tried: count(a.tried), noticed: count(a.noticed), unnoticed: count(a.unnoticed), leftAsDeclaredFree: count(a.leftAsDeclaredFree), lines, current, complete: un.complete !== false, createdAt: un.createdAt || null };
+    }
+
+    // 4 and 5. How much of the oracle a spec-only author predicted, and where that author worked.
+    if (!rep) {
+      text.prediction = text.author = 'none: no interpretation diff on the frozen cases (row "Interpretation diff")';
+      data.prediction = data.author = null;
+    } else {
+      const side = rep.aHash === fixturesHash ? 'b' : 'a'; // the side that is not the frozen cases
+      const other = side === 'a' ? 'b' : 'a';
+      const kind = L.isPlainObject(rep.sides) ? rep.sides[side] : null;
+      if (kind !== 'prediction') {
+        const what = kind === 'recording' ? 'the frozen cases were compared with a recording of a build, not with a spec-only prediction'
+          : kind === 'oracle' ? 'the frozen cases were compared with themselves'
+            : 'that report does not say what the frozen cases were compared with (an earlier pipeline wrote it)';
+        text.prediction = `none: ${what}`;
+        text.author = 'none: no spec-only prediction was compared (row "Spec-only prediction")';
+        data.prediction = { kind: typeof kind === 'string' ? kind : null };
+        data.author = null;
+      } else {
+        let all = [];
+        try { all = L.loadCases(p).cases; } catch { all = []; }
+        const probes = all.filter(c => c.probe).length;
+        const graded = all.length - probes;
+        const stated = L.isPlainObject(rep.statedValues) ? rep.statedValues : null;
+        const from = PR.provenance(p, rep[`${side}Hash`], sideDir(rep, side));
+        const parts = [`${count(rep.totalCases)} of the ${graded} case(s) with an expected result predicted from the spec alone`];
+        if (count(rep.skippedGenerated)) parts.push(`${rep.skippedGenerated} generated from the profile were graded against the prototype instead`);
+        if (stated) parts.push(`the prediction states ${count(stated[side])} value(s), the frozen cases ${count(stated[other])}`);
+        if (from && from.carried) parts.push(`${count(from.carried.cases)} of its ${count(from.cases)} case(s) carried over from an earlier import`);
+        parts.push(probes ? `${probes} probe(s) have no expected result to predict` : 'no probe');
+        text.prediction = parts.join('; ');
+        data.prediction = { kind, predicted: count(rep.totalCases), graded, generated: count(rep.skippedGenerated), probes, stated: stated ? { prediction: count(stated[side]), frozen: count(stated[other]) } : null, carried: from && from.carried ? { cases: count(from.carried.cases), of: count(from.cases) } : null };
+
+        const where = !from
+          ? 'not known to have worked apart: the prediction was not imported from a predictor workspace (sdd.cjs export --predictor), or was edited since, so the tool cannot tell what its author could read'
+          : `the prediction came out of a predictor workspace, a folder outside the project with the spec, the contracts and the requests, and without the prototype, its recordings or the logs (what else its author could read, the tool cannot see); written ${from.changed.length ? `from an earlier text: ${from.changed.length} file(s) changed since` : 'from the files as they are now'}`;
+        const who = from && from.author ? `declared at import as "${cellText(from.author, 200)}" (no tool can check who wrote it)` : 'who wrote it was not declared (sdd.cjs import --predictor --author)';
+        // A carried case was written by the author of the import it came through, who may be another one.
+        const earlier = from ? PR.carriedBy(from.carried) : [];
+        const through = earlier.length ? `; the ${count(from.carried.cases)} carried case(s) came through ${cameThrough(earlier, a => cellText(a, 200))}` : '';
+        text.author = `${where}; ${who}${through}`;
+        data.author = { workspace: !!from, changedSince: from ? from.changed.length : null, declared: from && from.author ? from.author : null, ...(earlier.length ? { carried: earlier } : {}) };
+      }
+    }
+  }
+  return { rows: FACT_ROWS.map(([key, label]) => ({ key, label, text: text[key].replace(/\|/g, '/') })), data };
+}
+
+/** The rows as the table a report carries. */
+const factsTable = rows => [`| ${FACTS_HEADER.join(' | ')} |`, '|---|---|', ...rows.map(r => `| ${r.label} | ${r.text} |`)].join('\n');
+
+/**
+ * Stage 07: EQUIVALENCE_REPORT.md says what one build leaves open in the rows `sdd.cjs proof-facts` prints at this
+ * moment, so no figure in that part of the report is the agent's. What the rows say is refused by nothing.
+ */
+function proofFactsGate(p) {
+  let rows;
+  try { rows = proofFacts(p).rows; } catch (e) { return [false, `what one build leaves open could not be read (${String(e.message).split('\n')[0]}): ${FACTS_CMD}`]; }
+  // A table cell as it is compared: one line, without the marks of bold or code a report may put around it.
+  const squash = s => String(s).replace(/[*`]/g, '').replace(/\s+/g, ' ').trim();
+  const held = new Map();
+  for (const t of parseTables(readText(path.join(p.specs, 'EQUIVALENCE_REPORT.md')))) {
+    for (const row of t.rows) {
+      const label = squash(row[0] || '').toLowerCase();
+      if (!held.has(label)) held.set(label, []);
+      held.get(label).push(squash(row.slice(1).join(' | ')));
+    }
+  }
+  const missing = rows.filter(r => !held.has(r.label.toLowerCase()));
+  const other = rows.filter(r => held.has(r.label.toLowerCase()) && !held.get(r.label.toLowerCase()).includes(squash(r.text)));
+  const quoted = list => list.map(r => `"${r.label}"`).join(', ');
+  if (missing.length || other.length) {
+    const said = [missing.length ? `lacks the row(s) ${quoted(missing)}` : '', other.length ? `states ${quoted(other)} otherwise than the tools recorded` : ''].filter(Boolean).join(' and ');
+    return [false, `EQUIVALENCE_REPORT.md ${said}: paste the table of \`${FACTS_CMD}\` as printed (what one build leaves open: the user decides on a proof build from it, and a figure of your own is no evidence)`];
+  }
+  return [true, `EQUIVALENCE_REPORT.md states what one build leaves open as \`sdd.cjs proof-facts\` prints it (${rows.length} rows; no value in them is refused: the user weighs them when deciding on a proof build)`];
+}
+
+function cmdProofFacts(p, args) {
+  if (isProof(readState(p))) fail(`proof-facts refused: this workspace is a proof build (${PROOF_SECTION}). What one build leaves open is said of the build in the main workspace, where the interpretation diff and the list of what no case would notice were made.`);
+  const facts = proofFacts(p);
+  if (args.flags.json) { console.log(JSON.stringify(facts, null, 2)); return 0; }
+  console.log(factsTable(facts.rows));
+  console.log(`\nThese ${facts.rows.length} rows go into specs/EQUIVALENCE_REPORT.md as printed (§ What one build leaves open; the Stage 07 gate holds the report to them).`);
+  console.log('They are what the tools recorded, not a score: whether they call for a proof build (manifest.equivalenceTarget 2: a second build from the frozen set alone, and a diff) is the user\'s decision.');
   return 0;
 }
 
@@ -1738,6 +3186,115 @@ function cmdSpecOutline(p) {
   return 0;
 }
 
+// ========== cites: which cases derive from a section, rule, operation or decision ==========
+
+/**
+ * The index from the spec set to the oracle: with a query, the graded cases that cite it (the ones to predict
+ * and run again when it changes); without one, every cited target with its number of cases.
+ */
+function cmdCites(p, args) {
+  const cases = L.loadCases(p).cases.filter(c => !c.probe);
+  if (!cases.length) { console.log('No graded cases in specs/fixtures/cases/.'); return 0; }
+  const targetsOf = c => (c.derivedFrom || []).flatMap(d => L.citationTargets(d).map(t => ({ ...t, raw: d })));
+  const query = args._.slice(1).join(' ').trim();
+  if (!query) {
+    const count = new Map();
+    for (const c of cases) for (const key of new Set(targetsOf(c).filter(t => t.kind !== 'recorded').map(t => (t.kind === 'unknown' ? `? ${t.key}` : t.key)))) count.set(key, (count.get(key) || 0) + 1);
+    const rows = [...count].sort((a, b) => a[0].localeCompare(b[0], 'en', { numeric: true }));
+    for (const [key, n] of rows) console.log(`${String(n).padStart(4)}  ${key}`);
+    console.log(`\n${rows.length} cited target(s) in ${cases.length} graded case(s). "?" marks a form no tool can check. Cases behind one target: sdd.cjs cites "<target>"`);
+    return 0;
+  }
+  const wanted = L.citationTargets(query);
+  const matches = t => wanted.some(w => {
+    if (w.kind === 'unknown') return String(t.raw).toLowerCase().includes(query.toLowerCase());
+    if (w.kind !== t.kind) return false;
+    if (w.kind === 'section') return w.file === t.file && (t.n === w.n || t.n.startsWith(`${w.n}.`)); // a section includes its subsections
+    if (w.kind === 'contract') return w.contract === t.contract && w.name === t.name && (!w.status || w.status === t.status);
+    return w.key === t.key;
+  });
+  const hits = cases.filter(c => targetsOf(c).some(matches));
+  if (!hits.length) { console.log(`No graded case cites "${query}".`); return 0; }
+  console.log(`${hits.length} graded case(s) cite "${query}":`);
+  for (const c of hits) console.log(`  ${c.id}  phase ${c.phase}  ${c.title}`);
+  console.log(`\nAfter a change to it, predict these again (sdd.cjs export --predictor <dir> --update, diff-expect) and run them:\n  node specs/.sdd/scripts/oracle.cjs run --case ${hits.map(c => c.id).join(',')}`);
+  return 0;
+}
+
+// ========== phases: the phase plan against the latest oracle run ==========
+
+/** The "## Phase N" sections of the plan, each with the line numbers of its unchecked tasks. */
+function phaseSections(lines) {
+  const out = [];
+  let cur = null;
+  lines.forEach((l, i) => {
+    const m = /^##\s+Phase\s+(\d+)\b(.*)$/.exec(l.replace(/\r$/, ''));
+    if (m) { cur = { n: Number(m[1]), title: m[2].replace(/^[\s:—–-]+/, '').trim(), open: [], done: 0 }; out.push(cur); }
+    else if (/^##\s/.test(l)) cur = null; // any other level-2 heading ends the phase
+    else if (cur && /^\s*- \[ \]/.test(l)) cur.open.push(i);
+    else if (cur && /^\s*- \[x\]/i.test(l)) cur.done++;
+  });
+  return out;
+}
+
+/**
+ * Stage 05: what the build already satisfies, per phase. A phase is green when every one of its cases passes
+ * in the latest oracle run on "default" (a phase without cases: when the frozen UI specs pass). `--tick`
+ * checks the tasks of the green phases, so a task is never checked by hand, and build A (the prototype, which
+ * passed most of the oracle before the freeze) is verified instead of rebuilt.
+ */
+function cmdPhases(p, args) {
+  if (!exists(p.phases)) { console.log('✗ no specs/IMPLEMENTATION_PHASES.md (Stage 04 Part B)'); return 1; }
+  const tick = !!args.flags.tick;
+  const [lg, v] = lockGate(p);
+  const lock = lg[0] ? v.lock : null;
+  if (tick && !lock) { console.log(`✗ ${lg[1]}\n  --tick records evidence, and only a run against the intact lock is evidence.`); return 1; }
+  const rep = latestReport(p, 'run-default', x => x.target === 'default');
+  if (!rep) { console.log('✗ no oracle run on target "default": start the build with the graded configuration (`oracle.cjs env`), then run node specs/.sdd/scripts/oracle.cjs run'); return 1; }
+  const onLock = !!(lock && rep.lockHash === lock.hash && rep.lockValid);
+  if (tick && !onLock) { console.log('✗ the latest oracle run on "default" was not made against the current, intact lock; re-run node specs/.sdd/scripts/oracle.cjs run'); return 1; }
+
+  const cases = L.loadCases(p).cases.filter(c => !c.probe);
+  const status = new Map((rep.results || []).map(r => [r.id, r.status]));
+  const ui = projectInfo(p, readState(p)).interfaces.includes('browser') ? uiGate(p, lock, null) : null;
+  const lines = readText(p.phases).split('\n');
+  const some = ids => (ids.length > 5 ? `${ids.slice(0, 5).join(', ')} + ${ids.length - 5} more` : ids.join(', '));
+  let ticked = 0;
+  const open = [];
+
+  console.log(`Phases against the latest oracle run on "default" (${rep.finishedAt}: ${rep.passed}/${rep.total} passed${rep.filtered ? ', filtered' : ''}):`);
+  if (!onLock) console.log('  ⚠ that run was not made against the current, intact lock: it shows progress and is not evidence');
+  for (const s of phaseSections(lines)) {
+    const ids = cases.filter(c => c.phase === s.n).map(c => c.id);
+    const failing = ids.filter(id => status.get(id) === 'fail' || status.get(id) === 'error');
+    const notRun = ids.filter(id => !status.has(id));
+    const passed = ids.length - failing.length - notRun.length;
+    const green = ids.length ? passed === ids.length : !!(ui && ui[0]);
+    const evidence = ids.length
+      ? `${passed}/${ids.length} case(s) pass${failing.length ? `; failing: ${some(failing)}` : ''}${notRun.length ? `; not in this run: ${some(notRun)}` : ''}`
+      : `no oracle cases${ui ? `; ${ui[1]}` : ''}`;
+    const total = s.open.length + s.done;
+    let tasks = `${s.done}/${total} task(s) checked`;
+    if (green && s.open.length && tick) {
+      for (const i of s.open) lines[i] = lines[i].replace('- [ ]', '- [x]');
+      ticked += s.open.length;
+      tasks = `${total}/${total} task(s) checked (${s.open.length} now)`;
+    } else if (green && s.open.length) tasks += ' → sdd.cjs phases --tick';
+    else if (!green && s.done) tasks += `  ⚠ ${s.done} checked although its cases do not all pass`;
+    if (!green) open.push(s.n);
+    console.log(`  ${green ? '✓' : '✗'} Phase ${s.n}${s.title ? `: ${s.title}` : ''} — ${evidence} · ${tasks}`);
+  }
+  if (ticked) fs.writeFileSync(p.phases, lines.join('\n'));
+  const proof = isProof(readState(p));
+  console.log(open.length
+    ? `\nNot green: phase ${open.join(', ')} → the Stage 05 loop (${proof ? 'inventory, build, oracle: a proof build has no Red Team pass' : 'inventory, build, oracle, Red Team'}). A green phase needs no rebuild.`
+    : proof
+      ? `\nEvery phase is green. A proof build owes nothing more than its Decision Inventory with the start command (${PROOF_INVENTORY}): \`sdd.cjs status\` lists the gates of Stage 05.`
+      : '\nEvery phase is green: nothing to rebuild. The slice inventory, the Red Team pass and the reconciliation are still owed (Stage 05).');
+  if (tick) console.log(ticked ? `Checked ${ticked} task(s) in specs/IMPLEMENTATION_PHASES.md.` : 'Nothing to check.');
+  return 0;
+}
+
 // Older pipelines numbered the stages differently; the state keeps its meaning, not its number (03p = the accepted prototype = Stage 02 complete).
 const LEGACY_STATES = {
   '03p_prototype': ['02', 'the accepted prototype (03p in the older pipeline) is Stage 02 complete; hardening (03) is next'],
@@ -1752,6 +3309,16 @@ function templateVersion(dir) {
 }
 
 /** Replace specs/.sdd with the template's copy: state file kept, legacy logs renamed, entry files regenerated, upgrade log written. */
+/** The entries of a pipeline's upgrade notes (`## <id>: <title>` sections of _config/upgrade-notes.md), newest first; none in a pipeline that predates the file. */
+function upgradeNotes(sddDir) {
+  const text = readText(path.join(sddDir, '_config/upgrade-notes.md')).replace(/\r\n/g, '\n');
+  return text.split(/^## /m).slice(1).flatMap(section => {
+    const [head, ...rest] = section.split('\n');
+    const m = head.match(/^([a-z0-9][a-z0-9-]*):\s*(.+)$/);
+    return m ? [{ id: m[1], title: m[2].trim(), body: rest.join('\n').trim() }] : [];
+  });
+}
+
 function cmdUpgrade(p, args) {
   const from = typeof args.flags.from === 'string' ? path.resolve(args.flags.from) : null;
   if (!from) fail('upgrade requires --from <template-root> (the folder holding specs/.sdd of the new template)');
@@ -1762,7 +3329,9 @@ function cmdUpgrade(p, args) {
   const newVersion = templateVersion(srcSdd);
   const state = exists(p.state) ? readText(p.state) : null;
   const oldEntry = exists(p.entrypoint) ? readText(p.entrypoint) : null;
-  const oldFiles = exists(dstSdd) ? Object.fromEntries(L.listFiles(dstSdd).map(f => [path.relative(dstSdd, f), L.hashFile(f)])) : {};
+  const oldNotes = new Set(upgradeNotes(dstSdd).map(n => n.id));
+  // L.rel: forward slashes on every OS, so the upgrade log reads the same on Windows and POSIX.
+  const oldFiles = exists(dstSdd) ? Object.fromEntries(L.listFiles(dstSdd).map(f => [L.rel(dstSdd, f), L.hashFile(f)])) : {};
   // replace the pipeline files
   if (exists(dstSdd)) fs.rmSync(dstSdd, { recursive: true, force: true });
   fs.cpSync(srcSdd, dstSdd, { recursive: true, filter: s => !/sdd-state\.json$|__pycache__|\.DS_Store$/.test(s) });
@@ -1781,7 +3350,7 @@ function cmdUpgrade(p, args) {
       }
     } catch { /* unreadable state: left as is */ }
   }
-  const newFiles = Object.fromEntries(L.listFiles(dstSdd).map(f => [path.relative(dstSdd, f), L.hashFile(f)]));
+  const newFiles = Object.fromEntries(L.listFiles(dstSdd).map(f => [L.rel(dstSdd, f), L.hashFile(f)]));
   const added = Object.keys(newFiles).filter(f => !(f in oldFiles));
   const removed = Object.keys(oldFiles).filter(f => !(f in newFiles) && !/sdd-state\.json$/.test(f));
   const changed = Object.keys(newFiles).filter(f => f in oldFiles && oldFiles[f] !== newFiles[f]);
@@ -1811,7 +3380,9 @@ function cmdUpgrade(p, args) {
     ? 'No lock exists yet; the first freeze (end of Stage 04) pins this pipeline version.'
     : lockV.valid
       ? `The lock v${lockV.lock.lockVersion} still matches (same pipeline files).`
-      : `The lock v${lockV.lock.lockVersion} now differs ${specFileCounts(lockV) ? `by the pipeline pin (${L.pipelineLine(lockV)}) and by spec files (${specFileCounts(lockV)})` : `only by the pipeline pin: ${L.pipelineLine(lockV)}`}. Re-freeze with the user's approval: \`sdd.cjs freeze --reason "upgrade: ${newVersion}" --approved-by "<user>"\` (every gate from Stage 04 on refuses until then).`;
+      : `The lock v${lockV.lock.lockVersion} now differs ${specFileCounts(lockV) ? `by the pipeline pin (${L.pipelineLine(lockV)}) and by spec files (${specFileCounts(lockV)})` : `only by the pipeline pin: ${L.pipelineLine(lockV)}`}. Re-freeze with the user's approval: \`sdd.cjs preview\` (its page says what differs from the lock), then \`sdd.cjs freeze --reason "upgrade: ${newVersion}" --approved-by "<user>"\` (every gate from Stage 04 on refuses until then).`;
+  // What the new pipeline asks that the old one did not: the entries of upgrade-notes.md the old pipeline lacked.
+  const asks = upgradeNotes(dstSdd).filter(n => !oldNotes.has(n.id));
   const cp = require('child_process');
   const run = cmd => { const r = cp.spawnSync(process.execPath, [__filename, cmd, '--root', p.root], { encoding: 'utf8' }); return (r.stdout + r.stderr).trim(); };
   const body = `# Upgrade to pipeline ${newVersion} (${new Date().toISOString().slice(0, 10)})
@@ -1829,6 +3400,11 @@ ${added.map(f => `- ${f}`).join('\n') || '- none'}
 
 ### Files removed
 ${removed.map(f => `- ${f}`).join('\n') || '- none'}
+
+## What this pipeline asks that the previous one did not
+${asks.length
+    ? `_From \`specs/.sdd/_config/upgrade-notes.md\`: ${asks.length} change(s) after which a project that passed can fail, or a stage asks for something new. Each belongs in "Next actions" below, or in a line that says why it does not apply here._\n\n${asks.map(n => `### ${n.title}\n\n${n.body}`).join('\n\n')}`
+    : '- nothing: the previous pipeline already had every entry of `specs/.sdd/_config/upgrade-notes.md`.'}
 
 ## What the tooling says (right after the upgrade)
 
@@ -1855,6 +3431,7 @@ No \`transition\` or \`freeze\` without the user's explicit word; never hand-edi
   if (mapped) console.log(`  state mapped: ${mapped}`);
   renamed.forEach(x => console.log(`  renamed ${x}`));
   entries.forEach(x => console.log(`  ${x}`));
+  if (asks.length) console.log(`  asks of this project (${asks.length}): ${asks.map(n => n.id).join(', ')} — each is in the log with what to do`);
   console.log(`Wrote ${L.rel(p.root, logFile)} — fill in "Where the project really is" and "Next actions", then show it to the user.`);
   return 0;
 }
@@ -1873,16 +3450,21 @@ function dashboardData(p) {
   const v = exists(p.lock) ? L.verifyLock(p.root) : null;
   const { r, ctx } = runCheck(p, { contractsOnly: false });
   const { rows, errors: gapErrors } = readGaps(p);
-  const transitions = readTransitions(p);
+  const transitions = timeline(p);
   const b = budgets(info);
   const q = interviewRows(p);
   const versions = prototypeVersions(p);
   const rounds = swarmRounds(p);
   const adopted = state.stepName === STAGES_01B || transitions.some(t => t.completed === STAGES_01B);
-  const stages = ['01', '02', '03', '04', '05', ...(info.ui ? ['06'] : []), '07'].map(s => {
+  const proof = isProof(state);
+  // What each stage of this iteration took (a stage completed twice, after a Stage 00, counts both times), and the stage in progress.
+  const thisIteration = transitions.length ? transitions.filter(t => t.iteration === transitions[transitions.length - 1].iteration) : [];
+  const tookOf = name => { const ms = thisIteration.filter(t => t.completed === name && t.elapsedMs !== null).map(t => t.elapsedMs); return ms.length ? ms.reduce((a, x) => a + x, 0) : null; };
+  const now = inProgress(p, transitions, next, state);
+  const stages = ['01', '02', '03', '04', '05', ...(proof ? [] : [...(info.ui ? ['06'] : []), '07'])].map(s => {
     const id = s === '01' && adopted ? '01b' : s;
     const done = s === '05' && !info.ui ? last >= 6 : last >= L.STAGES[s].num;
-    return { id, name: L.STAGES[id].name, label: STAGE_LABELS[id], done, next: next === s };
+    return { id, name: L.STAGES[id].name, label: STAGE_LABELS[id], done, next: next === s, tookMs: done ? tookOf(L.STAGES[id].name) : null, soFarMs: next === s && now ? now.elapsedMs : null };
   });
   const open = (rows || []).filter(g => g.status === 'open');
   const by = k => open.filter(g => g.kind === k).length;
@@ -1891,6 +3473,7 @@ function dashboardData(p) {
   const drift = decisionDrift(p);
   const run = latestReport(p, 'run-', () => true);
   const diff = latestReport(p, 'diff-', () => true);
+  const twice = latestReport(p, 'repeat-', () => true);
   const ed = latestReport(p, 'expectdiff-', () => true);
   const sp = specPath(info);
   const idx = next ? sp.findIndex(([s]) => s === next) : -1;
@@ -1907,7 +3490,7 @@ function dashboardData(p) {
     tool: L.TOOL_VERSION,
     pipeline: templateVersion(p.sdd),
     project: { title: (readText(p.spec).match(/^#\s+(.+?)\s*$/m) || [])[1] || path.basename(p.root), root: p.root, type: info.projectType || 'unset', ui: info.ui, interfaces: info.interfaces || [] },
-    state: { lastCompletedStep: last, stepName: state.stepName || '', notes: state.notes || '', timestamp: state.timestamp || null, stage00: state.stepName === STAGES_00 },
+    state: { lastCompletedStep: last, stepName: state.stepName || '', notes: state.notes || '', timestamp: state.timestamp || null, stage00: state.stepName === STAGES_00, proof },
     settings: {
       prototypeCadence: m.prototypeCadence || (info.manifest ? 'slice (default)' : 'not declared yet (the user chooses at each acceptance; Stage 03 writes it into manifest.json)'),
       equivalenceCadence: (m.equivalenceTarget === 2 ? (m.equivalenceCadence || 'iteration (default: every slice)') : 'n/a (target L1)'),
@@ -1919,26 +3502,30 @@ function dashboardData(p) {
     next: next ? { id: next, name: L.STAGES[next].name, label: STAGE_LABELS[next], rollingHint: next === '03' && (m.prototypeCadence === 'rolling' || !info.manifest) } : null,
     path: idx >= 0 ? { stages: sp.slice(idx).map(([s, what]) => ({ id: s, what })), yours: sp[idx][2], after: `05 build (agent only) → ${info.ui ? '06 visual acceptance → ' : ''}07 certification report` } : null,
     gates: next ? exitGates(next, p, state, info).map(([ok, label]) => ({ ok, label })) : [],
-    specGates: ['01', '02', '03', '04'].map(s => { const g = exitGates(s, p, { ...state, timestamp: null }, info, { report: true }); return { id: s, label: STAGE_LABELS[s], passed: g.filter(([ok]) => ok).length, total: g.length, failing: g.filter(([ok]) => !ok).map(([, l]) => l) }; }),
+    specGates: (proof ? [] : ['01', '02', '03', '04']).map(s => { const g = exitGates(s, p, { ...state, timestamp: null }, info, { report: true }); return { id: s, label: STAGE_LABELS[s], passed: g.filter(([ok]) => ok).length, total: g.length, failing: g.filter(([ok]) => !ok).map(([, l]) => l) }; }),
     budgets: { interview: { used: q ? q.length : 0, budget: b.interviewQuestions }, prototype: { used: versions ? versions.length : 0, budget: b.prototypeVersions }, redTeam: { used: rounds, budget: b.swarmRounds } },
     gaps: rows === null ? null : { open: open.length, policy: by('policy'), technical: by('technical'), builder: by('builder'), ui: by('ui'), oracle: by('oracle'), closed: rows.filter(g => g.status === 'resolved' || g.status === 'confirmed').length, deferred: rows.filter(g => g.status === 'deferred').length, malformed: gapErrors.length, questions: agenda.gaps.map(g => ({ id: g.id, question: g.gap || '', provisional: g['draft assumption'] || '' })) },
     pending: { tags: pendingTags, byRole: [...agenda.byRole.entries()].sort().map(([role, items]) => ({ role, items })) },
+    // What somebody answered in writing (specs/logs/agenda.md), counted as `agenda --answers` reads it; null where that file holds no answer.
+    answers: (on => (!on ? null : on.error ? { file: AGENDA_FILE, error: on.error } : { file: AGENDA_FILE, toRecord: answersToRecord(on.blocks).length, toTakeBack: answersToTakeBack(on.blocks).length, recorded: on.blocks.filter(b => b.state === 'recorded').length, apart: on.blocks.filter(b => b.state === 'apart').length, outside: on.outside }))(answersOnFile(p)),
     decisions: { count: Object.keys(decisionRows(p)).length, drift: drift && (drift.changed.length || drift.removed.length) ? { since: drift.ts, changed: drift.changed, removed: drift.removed } : null },
     check: { errors: r.errors.length, warnings: r.warnings.length, firstErrors: r.errors.slice(0, 8), coverage: r.notes.find(n => n.startsWith('coverage:')) || null },
-    oracle: { run: run ? { passed: run.passed, total: run.total, target: run.target, at: run.finishedAt, stale: !(v && run.lockHash === v.lock.hash), filtered: !!run.filtered } : null, diff: diff ? { a: diff.a, b: diff.b, divergent: diff.divergentCases, at: diff.finishedAt } : null, expectDiff: ed ? { label: ed.label, compared: ed.totalCases, divergent: ed.divergentCases, at: ed.finishedAt } : null },
+    oracle: { run: run ? { passed: run.passed, total: run.total, target: run.target, at: run.finishedAt, stale: !(v && run.lockHash === v.lock.hash), filtered: !!run.filtered } : null, diff: diff ? { a: diff.a, b: diff.b, divergent: diff.divergentCases, at: diff.finishedAt } : null, repeat: twice ? { target: twice.target, twin: twice.twin || null, cases: twice.totalCases, divergent: twice.divergentCases + twice.errored, changed: twice.baseline ? twice.baseline.divergentCases : null, at: twice.finishedAt, filtered: !!twice.filtered } : null, expectDiff: ed ? { label: ed.label, compared: ed.totalCases, divergent: ed.divergentCases, at: ed.finishedAt } : null },
     lock: v ? { version: v.lock.lockVersion, hash: v.lock.hash, intact: v.valid, modified: v.modified, added: v.added, removed: v.removed, pipeline: { version: v.pipeline.legacy ? null : v.lock.pipeline.version, changed: v.pipeline.changed, from: v.pipeline.from, to: v.pipeline.to, line: L.pipelineLine(v) }, frozenAt: v.lock.frozenAt || v.lock.createdAt || null } : null,
     slice,
+    approvals: { rows: approvalRows(p), agents: AP.agents(p.root) },
+    // What one build leaves open (sdd.cjs proof-facts), once there is a frozen set to say it of; never in a proof build.
+    leftOpen: !proof && exists(p.lock) ? (() => { try { return proofFacts(p).rows; } catch { return null; } })() : null,
     versions: versions || [],
-    transitions: transitions.map(t => ({ ts: t.ts, completed: t.completed, resume: t.resume || null, approvedBy: t.approvedBy || null, release: !!t.release, note: t.note || '', metrics: t.metrics || {} })),
+    // The stage in progress: wall-clock since it began (the last transition; a proof build: its export; null: no start is recorded)
+    // and what the oracle wrote a report for since.
+    time: now ? { stage: now.stage, elapsedMs: now.elapsedMs, since: now.since, oracle: now.oracle } : null,
+    transitions: transitions.map(t => ({ ts: t.ts, completed: t.completed, resume: t.resume || null, approvedBy: t.approvedBy || null, release: !!t.release, note: t.note || '', iteration: t.iteration, elapsedMs: t.elapsedMs, oracle: t.oracle, metrics: t.metrics || {} })),
   };
 }
 
 function renderDashboard(d) {
-  const esc = s => String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  // Tool output and spec rows carry a little markdown (`code`, **bold**); render those two, nothing else.
-  const md = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
-  const when = s => (s ? esc(String(s).replace('T', ' ').slice(0, 16)) : '—');
-  const n = x => (typeof x === 'number' ? x.toLocaleString('en-US') : esc(x));
+  const { esc, md, when, n, details, pill, fold, table, tile } = PG;
   // Slice sizes: one count for the default cadence; under rolling, one per prototype accepted since the last lock.
   const sliceText = sl => {
     if (sl.declared === null) return 'this slice: unknown new (lock predates outcome recording)';
@@ -1946,39 +3533,25 @@ function renderDashboard(d) {
     if (!sl.slices || !sl.slices.length) return `${n(sl.declared)} new, counted as one slice (no accepted prototype recorded its outcomes since the last lock)`;
     return `per accepted slice since the last lock: ${sl.slices.map(x => `#${x.n} ${n(x.size)}${x.hardening ? ` (+${n(x.hardening)} in hardening)` : ''}`).join(' · ')} new`;
   };
-  const details = (summary, body, openIt) => `<details${openIt ? ' open' : ''}><summary>${summary}</summary><div class="dbody">${body}</div></details>`;
-  const pill = (kind, text) => `<span class="pill ${kind}">${{ ok: '✓', warn: '!', bad: '✗', neutral: '·' }[kind]} ${esc(text)}</span>`;
-  // A long message folds: its first clause stays on the line; a comma list of paths becomes columns.
-  const fold = label => {
-    const cut = label.indexOf(': ');
-    if (label.length <= 140 || cut <= 0 || cut > 120) return md(label);
-    const rest = label.slice(cut + 2);
-    const items = rest.split(/,\s+/);
-    const body = items.length > 4 ? `<ul class="cols mono">${items.map(i => `<li>${esc(i)}</li>`).join('')}</ul>` : `<p class="small">${md(rest)}</p>`;
-    return md(label.slice(0, cut)) + details(items.length > 4 ? `${items.length} items` : 'detail', body);
-  };
   const gate = g => `<li class="${g.ok ? 'ok' : 'bad'}"><span class="mark">${g.ok ? '✓' : '✗'}</span><div>${fold(g.label)}</div></li>`;
   const meter = (used, limit, kind) => `<div class="track" role="img" aria-label="${used} of ${limit}"><div class="fill ${kind || ''}" style="width:${Math.min(100, Math.round((used / Math.max(1, limit)) * 100))}%"></div></div>`;
   const budget = (label, used, limit) => `<div class="budget"><div class="row"><span>${esc(label)}</span><span class="num">${used}<span class="muted">/${limit}</span>${used > limit ? ` ${pill('warn', 'over budget')}` : ''}</span></div>${meter(used, limit, used > limit ? 'warn' : '')}</div>`;
-  const table = (cols, rows, opts = {}) => {
-    const foldAbove = opts.foldAbove === undefined ? 8 : opts.foldAbove;
-    if (!rows.length) return '<p class="muted">none</p>';
-    const widths = opts.widths || cols.map(() => `${Math.floor(100 / cols.length)}%`);
-    const html = `<table><colgroup>${widths.map(w => `<col style="width:${w}">`).join('')}</colgroup><thead><tr>${cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
-    return rows.length > foldAbove ? details(`${rows.length} rows`, html) : html;
-  };
-  const tile = (label, value, sub, kind) => `<div class="tile t-${kind || 'neutral'}"><div class="tlabel">${esc(label)}</div><div class="tvalue">${value}</div>${sub ? `<div class="tsub">${sub}</div>` : ''}</div>`;
 
   const s = d.settings;
   const failing = d.gates.filter(g => !g.ok).length;
-  const strip = d.stages.map(st => `<div class="stage ${st.done ? 'done' : st.next ? 'next' : 'todo'}"><div class="num">${esc(st.id)}</div><div class="lbl">${esc(st.label)}</div><div class="st">${st.done ? 'done' : st.next ? 'next' : 'later'}</div></div>`).join('<div class="arrow">→</div>');
+  const stageTime = st => (st.done && st.tookMs != null ? `<div class="tm">${esc(span(st.tookMs))}</div>` : st.next && st.soFarMs != null ? `<div class="tm">${esc(span(st.soFarMs))} so far</div>` : '');
+  const strip = d.stages.map(st => `<div class="stage ${st.done ? 'done' : st.next ? 'next' : 'todo'}"><div class="num">${esc(st.id)}</div><div class="lbl">${esc(st.label)}</div><div class="st">${st.done ? 'done' : st.next ? 'next' : 'later'}</div>${stageTime(st)}</div>`).join('<div class="arrow">→</div>');
+  const ran = d.time ? oracleLine(d.time.oracle) : '';
+  const timeLine = d.time && (d.time.elapsedMs !== null || ran) ? `<div class="meta">Stage ${esc(d.time.stage)} in progress${sinceWhen(d.time) ? `: ${esc(sinceWhen(d.time))}` : ''}${ran ? ` · the oracle so far: ${esc(ran)}` : ''}</div>` : '';
   const now = d.next
     ? `<div class="callout"><div><b>Next stage: ${esc(d.next.id)} ${esc(d.next.label)}</b> <span class="muted">· specs/.sdd/${esc(d.next.name)}/CONTEXT.md</span>${d.next.rollingHint ? `<div class="small muted">or another slice's brief first (<code>transition --completed 01</code>): the cadence is the user's call</div>` : ''}</div>${d.path ? `<div><b>Next action (yours):</b> ${md(d.path.yours)}</div>` : ''}</div>`
-    : '<div class="callout">Pipeline complete. Next change: Class 0 (non-observable) → 05; Class 1 (observable) → 01; Class 2 (defect) → 00.</div>';
+    : d.state.proof
+      ? '<div class="callout"><b>Proof build complete.</b> Nothing else runs in this workspace: the main one compares this build with its own (<code>oracle.cjs diff --b-root</code>). <code>sdd.cjs status</code> here lists what it hands over: its start command and the gaps it raised.</div>'
+      : '<div class="callout">Pipeline complete. Next change: Class 0 (non-observable) → 05; Class 1 (observable) → 01; Class 2 (defect) → 00.</div>';
   const pathList = d.path ? `<ol class="path">${d.path.stages.map(p => `<li><b>${esc(p.id)}</b> ${esc(p.what)}</li>`).join('')}</ol><p class="note" style="margin-top:2px">then ${esc(d.path.after)}</p>` : '';
 
   const tiles = [
-    d.next ? tile(`Gates for ${d.next.id}`, `${d.gates.length - failing}<span class="muted">/${d.gates.length}</span>`, failing ? pill('bad', `${failing} failing`) : pill('ok', 'all pass'), failing ? 'bad' : 'ok') : tile('Gates', '—', pill('ok', 'pipeline complete'), 'ok'),
+    d.next ? tile(`Gates for ${d.next.id}`, `${d.gates.length - failing}<span class="muted">/${d.gates.length}</span>`, failing ? pill('bad', `${failing} failing`) : pill('ok', 'all pass'), failing ? 'bad' : 'ok') : tile('Gates', '—', pill('ok', d.state.proof ? 'proof build complete' : 'pipeline complete'), 'ok'),
     d.gaps ? tile('Open gaps', `${d.gaps.open}`, d.gaps.policy ? pill('warn', `${d.gaps.policy} need you`) : pill('ok', 'none need you'), d.gaps.policy ? 'warn' : 'ok') : tile('Open gaps', '—', '<span class="muted">no GAPS.md yet</span>'),
     tile('Pending decisions', `${d.pending.tags}`, d.pending.byRole.length ? `<span class="muted">${esc(d.pending.byRole.map(r => `${r.items.length} ${r.role}`).join(', '))}</span>` : '<span class="muted">no [PENDING-ROLE] tags</span>', d.pending.tags ? 'warn' : 'ok'),
     d.oracle.run ? tile('Oracle', `${n(d.oracle.run.passed)}<span class="muted">/${n(d.oracle.run.total)}</span>`, d.oracle.run.stale ? pill('warn', 'stale lock') : pill(d.oracle.run.passed === d.oracle.run.total ? 'ok' : 'bad', d.oracle.run.passed === d.oracle.run.total ? 'green' : `${d.oracle.run.total - d.oracle.run.passed} failing`), d.oracle.run.stale ? 'warn' : d.oracle.run.passed === d.oracle.run.total ? 'ok' : 'bad') : tile('Oracle', '—', '<span class="muted">no run yet</span>'),
@@ -1995,14 +3568,15 @@ function renderDashboard(d) {
     gapsBlock = `<div class="stack">${segs.filter(x => x[1]).map(x => `<div class="seg ${x[2]}" style="width:${(x[1] / total) * 100}%" title="${esc(x[0])}: ${x[1]}"></div>`).join('')}</div><div class="legend">${segs.map(x => `<span><i class="sw ${x[2]}"></i>${esc(x[0])} <b>${x[1]}</b></span>`).join('')}${d.gaps.malformed ? `<span class="bad">${d.gaps.malformed} malformed row(s)</span>` : ''}</div>`
       + (d.gaps.questions.length ? `<h3>Your questions (${d.gaps.questions.length}) <span class="muted">— the prototype builds the provisional answer until you decide</span></h3>${table(['Gap', 'Question', 'Provisional answer (what the prototype does)'], d.gaps.questions.map(g => [`<code>${esc(g.id)}</code>`, md(g.question), md(g.provisional)]), { widths: ['9%', '31%', '60%'] })}` : '');
   }
+  const answersBlock = d.answers && d.answers.error ? `<p class="note"><code>${esc(d.answers.file)}</code> cannot be read (${esc(d.answers.error)}): whether it holds a written answer is not known.</p>` : d.answers ? `<p class="note">Written answers in <code>${esc(d.answers.file)}</code>: ${d.answers.toRecord} to record, ${d.answers.toTakeBack} to take back to whoever wrote them, ${d.answers.recorded} recorded${d.answers.apart ? `, ${d.answers.apart} closed apart from the file` : ''}${d.answers.outside ? `, ${d.answers.outside} line(s) typed outside any question` : ''} (<code>sdd.cjs agenda --answers</code>)</p>` : '';
   const pendingBlock = d.pending.byRole.map(r => `<h3>Working assumptions pending ${esc(r.role)} (${r.items.length})</h3>${table(['Decision', 'Working assumption'], r.items.map(i => [`<code>${esc(i.id)}</code>`, md(i.title)]), { widths: ['12%', '88%'] })}`).join('');
 
   const lockRow = !d.lock ? '<span class="muted">none yet — the frozen set is not locked; a defect found now is a gap row in the current stage, not a Stage 00 change</span>'
     : d.lock.intact ? `${pill('ok', `v${d.lock.version} intact`)} <code>${esc(String(d.lock.hash).slice(0, 12))}</code>${d.lock.frozenAt ? ` <span class="muted">frozen ${when(d.lock.frozenAt)}</span>` : ''}`
-      : `${pill('bad', `v${d.lock.version} modified`)} ${d.lock.pipeline.changed ? `<b>${esc(d.lock.pipeline.line)}</b>${lockFileCount(d.lock) ? '; ' : ''}` : ''}${lockFileCount(d.lock) ? `spec files: ${d.lock.modified.length} changed, ${d.lock.added.length} added, ${d.lock.removed.length} removed` : ''} — ${d.lock.pipeline.changed && !lockFileCount(d.lock) ? `re-frozen with the user's approval: <code>sdd.cjs freeze --reason "upgrade: ${esc(d.lock.pipeline.to)}"</code>` : 're-frozen only with the user\'s approval at the next Stage 04 or through an SCR'}${lockFileCount(d.lock) ? details('files', `<ul class="cols mono">${[...d.lock.modified.map(f => `~ ${f}`), ...d.lock.added.map(f => `+ ${f}`), ...d.lock.removed.map(f => `− ${f}`)].map(f => `<li>${esc(f)}</li>`).join('')}</ul>`) : ''}`;
+      : `${pill('bad', `v${d.lock.version} modified`)} ${d.lock.pipeline.changed ? `<b>${esc(d.lock.pipeline.line)}</b>${lockFileCount(d.lock) ? '; ' : ''}` : ''}${lockFileCount(d.lock) ? `spec files: ${d.lock.modified.length} changed, ${d.lock.added.length} added, ${d.lock.removed.length} removed` : ''} — ${d.lock.pipeline.changed && !lockFileCount(d.lock) ? `re-frozen with the user's approval: <code>sdd.cjs preview</code>, then <code>sdd.cjs freeze --reason "upgrade: ${esc(d.lock.pipeline.to)}"</code>` : 're-frozen only with the user\'s approval at the next Stage 04 or through an SCR'}${lockFileCount(d.lock) ? details('files', `<ul class="cols mono">${[...d.lock.modified.map(f => `~ ${f}`), ...d.lock.added.map(f => `+ ${f}`), ...d.lock.removed.map(f => `− ${f}`)].map(f => `<li>${esc(f)}</li>`).join('')}</ul>`) : ''}`;
   const checkRow = `${pill(d.check.errors ? 'bad' : 'ok', `${d.check.errors} error(s)`)} ${pill(d.check.warnings ? 'warn' : 'neutral', `${d.check.warnings} warning(s)`)}${d.check.coverage ? `<div class="small muted">${esc(d.check.coverage)}</div>` : ''}${d.check.firstErrors.length ? details('first errors', `<ul class="gates small">${d.check.firstErrors.map(e => `<li class="bad"><span class="mark">✗</span><div>${md(e)}</div></li>`).join('')}</ul>`) : ''}`;
   const oracleRow = d.oracle.run ? `${pill(d.oracle.run.passed === d.oracle.run.total ? 'ok' : 'bad', `${d.oracle.run.passed}/${d.oracle.run.total} passed`)} on "${esc(d.oracle.run.target)}" at ${when(d.oracle.run.at)}${d.oracle.run.stale ? ` ${pill('warn', 'stale: different lock')}` : ''}${d.oracle.run.filtered ? ' <span class="muted">(filtered)</span>' : ''}` : '<span class="muted">no run yet — Stage 04 derives the cases, Stage 05 runs them</span>';
-  const evidence = `<dl class="kv"><dt>Lock</dt><dd>${lockRow}</dd><dt>Check</dt><dd>${checkRow}</dd><dt>Oracle</dt><dd>${oracleRow}</dd>${d.oracle.diff ? `<dt>Diff</dt><dd>${esc(d.oracle.diff.a)} vs ${esc(d.oracle.diff.b)}: ${pill(d.oracle.diff.divergent ? 'bad' : 'ok', `${d.oracle.diff.divergent} divergent`)} at ${when(d.oracle.diff.at)}</dd>` : ''}${d.oracle.expectDiff ? `<dt>Diff-expect</dt><dd>"${esc(d.oracle.expectDiff.label)}": ${d.oracle.expectDiff.compared} compared, ${d.oracle.expectDiff.divergent} with gaps at ${when(d.oracle.expectDiff.at)}</dd>` : ''}<dt>Decisions</dt><dd>${d.decisions.count} row(s)${d.pending.tags ? `, ${d.pending.tags} pending tag(s)` : ''}${d.decisions.drift ? ` ${pill('bad', 'append-only violated')} rows rewritten or removed since ${when(d.decisions.drift.since)}: <code>${esc([...d.decisions.drift.changed, ...d.decisions.drift.removed.map(x => '-' + x)].join(', '))}</code>` : ''}</dd></dl>`;
+  const evidence = `<dl class="kv"><dt>Lock</dt><dd>${lockRow}</dd><dt>Check</dt><dd>${checkRow}</dd><dt>Oracle</dt><dd>${oracleRow}</dd>${d.oracle.repeat ? `<dt>Repeat</dt><dd>${n(d.oracle.repeat.cases)} observed twice on "${esc(d.oracle.repeat.target)}"${d.oracle.repeat.twin ? ` and "${esc(d.oracle.repeat.twin)}"` : ''}: ${pill(d.oracle.repeat.divergent ? 'bad' : 'ok', `${d.oracle.repeat.divergent} divergent`)}${d.oracle.repeat.changed === null ? '' : ` ${pill(d.oracle.repeat.changed ? 'bad' : 'ok', `${d.oracle.repeat.changed} changed since certification`)}`} at ${when(d.oracle.repeat.at)}${d.oracle.repeat.filtered ? ' <span class="muted">(filtered)</span>' : ''}</dd>` : ''}${d.oracle.diff ? `<dt>Diff</dt><dd>${esc(d.oracle.diff.a)} vs ${esc(d.oracle.diff.b)}: ${pill(d.oracle.diff.divergent ? 'bad' : 'ok', `${d.oracle.diff.divergent} divergent`)} at ${when(d.oracle.diff.at)}</dd>` : ''}${d.oracle.expectDiff ? `<dt>Diff-expect</dt><dd>"${esc(d.oracle.expectDiff.label)}": ${d.oracle.expectDiff.compared} compared, ${d.oracle.expectDiff.divergent} with gaps at ${when(d.oracle.expectDiff.at)}</dd>` : ''}<dt>Decisions</dt><dd>${d.decisions.count} row(s)${d.pending.tags ? `, ${d.pending.tags} pending tag(s)` : ''}${d.decisions.drift ? ` ${pill('bad', 'append-only violated')} rows rewritten or removed since ${when(d.decisions.drift.since)}: <code>${esc([...d.decisions.drift.changed, ...d.decisions.drift.removed.map(x => '-' + x)].join(', '))}</code>` : ''}</dd></dl>`;
 
   const vkeys = d.versions.length ? Object.keys(d.versions[0]) : [];
   const vwidths = vkeys.map(k => (k === 'version' ? '8%' : k === 'date' ? '11%' : /changed|what|summary|description/.test(k) ? null : '14%'));
@@ -2011,54 +3585,45 @@ function renderDashboard(d) {
   const versions = table(vkeys, d.versions.map(v => vkeys.map(k => md(v[k]))), { widths: vwidths.map(w => w || `${Math.max(20, Math.floor((100 - fixed) / Math.max(1, flex)))}%`) });
 
   const mcols = [['interviewQuestions', 'quest'], ['prototypeVersions', 'vers'], ['swarmRounds', 'rounds'], ['gapsOpen', 'open'], ['gapsDeferred', 'defer'], ['rulings', 'rulings'], ['declaredOutcomes', 'outcomes'], ['cases', 'cases'], ['probes', 'probes']];
-  const history = table(['When', 'Completed', 'Accepted by', 'Note', ...mcols.map(([, h]) => h)],
-    [...d.transitions].reverse().map(t => [when(t.ts), `<code>${esc(t.completed)}</code>${t.resume ? `<div class="small muted">→ ${esc(t.resume)}</div>` : ''}`, esc(t.approvedBy || (t.release ? 'release (L2)' : '')), md(t.note), ...mcols.map(([c]) => (t.metrics[c] === undefined ? '<span class="muted">·</span>' : `<span class="num">${n(t.metrics[c])}</span>`))]),
-    { widths: ['8%', '13%', '8%', '17%', ...mcols.map(() => '6%')], foldAbove: 25 });
+  const none = '<span class="muted">·</span>';
+  const oracleCell = o => (!o ? none : !Object.keys(o).length ? '<span class="muted">none</span>'
+    : details(esc(span(oracleTotal(o).ms)), `<div class="small">${oracleParts(o).map(([what, how]) => `<div><span style="white-space:nowrap">${esc(what)}</span> <span class="muted">${esc(how)}</span></div>`).join('')}</div>`));
+  const history = table(['When', 'Completed', 'Took', 'Oracle', 'Accepted by', 'Note', ...mcols.map(([, h]) => h)],
+    [...d.transitions].reverse().map(t => [when(t.ts), `<code>${esc(t.completed)}</code>${t.resume ? `<div class="small muted">→ ${esc(t.resume)}</div>` : ''}`, t.elapsedMs == null ? none : `<span class="num">${esc(span(t.elapsedMs))}</span>`, oracleCell(t.oracle), esc(t.approvedBy || (t.release ? 'release (L2)' : '')), md(t.note), ...mcols.map(([c]) => (t.metrics[c] === undefined ? none : `<span class="num">${n(t.metrics[c])}</span>`))]),
+    { widths: ['7%', '11%', '7%', '10%', '7%', '12%', ...mcols.map(() => '5.1%')], foldAbove: 25 });
+
+  const askable = d.approvals.agents.filter(a => a.shipped);
+  const approvals = table(['When', 'Approval', 'By', 'How the command was run'],
+    [...d.approvals.rows].reverse().map(r => [when(r.at), esc(r.what), esc(r.by), `${esc(r.how)}${r.page ? `<div class="small muted">shown before it: <code>${esc(r.page)}</code></div>` : ''}`]),
+    { widths: ['13%', '37%', '14%', '36%'], foldAbove: 12 })
+    + `<p class="note">${askable.map(a => `${esc(a.name)}: ${a.inPlace ? 'set to ask you before it runs one of these two commands' : `not set to ask you first (<code>sdd.cjs approvals --install ${esc(a.id)}</code>)`}`).join(' · ')}${askable.length ? '. ' : ''}What the tool saw when each command ran. A terminal: a person typed it, or an agent whose shell has one. Ask rules in place: that agent's settings in this project held the rules that make it ask you first; the tool sees the settings, not the prompt. Never a gate.</p>`;
 
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SDD dashboard — ${esc(d.project.title)}</title>
 <style>
-:root{color-scheme:light;--bg:#f3f3f0;--card:#fcfcfb;--text:#0b0b0b;--text2:#52514e;--muted:#7b7a75;--line:#e2e1dc;--line2:#edece8;--accent:#2a78d6;--accent-soft:#d8e5f7;--good:#0ca30c;--good-text:#006300;--good-soft:#dff3df;--warn:#fab219;--warn-text:#7a4f00;--warn-soft:#fdf0cc;--bad:#d03b3b;--bad-text:#a52b2b;--bad-soft:#f8dcdc;--neutral:#b9b8b2}
-@media (prefers-color-scheme: dark){:root:where(:not([data-theme="light"])){color-scheme:dark;--bg:#121211;--card:#1a1a19;--text:#f0efec;--text2:#c3c2b7;--muted:#8f8e87;--line:#2e2e2b;--line2:#262624;--accent:#3987e5;--accent-soft:#1f3b5e;--good:#0ca30c;--good-text:#7ddc7d;--good-soft:#17331a;--warn:#fab219;--warn-text:#f2c35a;--warn-soft:#3d2f0f;--bad:#e66767;--bad-text:#f08c8c;--bad-soft:#3f1c1c;--neutral:#5c5b56}}
-:root[data-theme="dark"]{color-scheme:dark;--bg:#121211;--card:#1a1a19;--text:#f0efec;--text2:#c3c2b7;--muted:#8f8e87;--line:#2e2e2b;--line2:#262624;--accent:#3987e5;--accent-soft:#1f3b5e;--good:#0ca30c;--good-text:#7ddc7d;--good-soft:#17331a;--warn:#fab219;--warn-text:#f2c35a;--warn-soft:#3d2f0f;--bad:#e66767;--bad-text:#f08c8c;--bad-soft:#3f1c1c;--neutral:#5c5b56}
-*{box-sizing:border-box;min-width:0}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-wrap:anywhere}
-.wrap{max-width:1200px;margin:0 auto;padding:24px 16px 48px}header{margin-bottom:16px}h1{font-size:1.45rem;margin:0 0 2px}.meta{color:var(--muted);font-size:.88rem}
-h2{font-size:.78rem;margin:0 0 12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:700}h3{font-size:.95rem;margin:18px 0 8px;font-weight:600}h3 .muted{font-weight:400}
-code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.86em;background:var(--line2);padding:0 4px;border-radius:4px}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.82rem}.num{font-variant-numeric:tabular-nums;font-weight:600}.small{font-size:.86rem}.muted{color:var(--muted)}span.bad{color:var(--bad-text)}
-.grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:16px;align-items:start}.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px 20px;grid-column:span 12}.c6{grid-column:span 6}@media (max-width:860px){.c6{grid-column:span 12}}
-.strip{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 10px}.stage{flex:1 1 110px;border:1px solid var(--line);border-radius:8px;padding:8px 10px;text-align:center;background:var(--bg)}.stage .num{font-family:ui-monospace,Menlo,monospace;font-size:.78rem;color:var(--muted);font-weight:500}.stage .lbl{font-weight:600;font-size:.95rem}.stage .st{font-size:.7rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
-.stage.done{border-color:var(--good);background:var(--good-soft)}.stage.done .st{color:var(--good-text)}.stage.next{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);background:var(--card)}.stage.next .st{color:var(--accent)}.stage.todo{opacity:.65}.arrow{color:var(--muted);flex:0 0 auto}@media (max-width:600px){.arrow{display:none}}
-.callout{display:grid;gap:6px;border-left:4px solid var(--accent);background:var(--accent-soft);padding:10px 14px;border-radius:0 8px 8px 0;margin:10px 0}.callout code{background:rgba(127,127,127,.15)}
-ol.path{margin:8px 0 0;padding-left:20px;font-size:.9rem}ol.path li{margin:2px 0}
-.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.tile{border:1px solid var(--line);border-radius:8px;padding:12px 14px;border-top:3px solid var(--neutral)}.tile.t-ok{border-top-color:var(--good)}.tile.t-warn{border-top-color:var(--warn)}.tile.t-bad{border-top-color:var(--bad)}.tlabel{font-size:.8rem;color:var(--muted)}.tvalue{font-size:1.6rem;font-weight:600;line-height:1.2;font-variant-numeric:tabular-nums;margin:2px 0 6px}.tsub{font-size:.82rem;color:var(--text2)}
-.pill{display:inline-block;border-radius:999px;padding:0 9px;font-size:.78rem;font-weight:600;line-height:1.6;white-space:nowrap}.pill.ok{background:var(--good-soft);color:var(--good-text)}.pill.bad{background:var(--bad-soft);color:var(--bad-text)}.pill.warn{background:var(--warn-soft);color:var(--warn-text)}.pill.neutral{background:var(--line2);color:var(--muted)}
-ul.gates{list-style:none;padding:0;margin:0}ul.gates li{display:flex;gap:8px;padding:6px 0;border-bottom:1px solid var(--line2);font-size:.92rem}ul.gates li:last-child{border:0}ul.gates li>div{flex:1}ul.gates li.ok .mark{color:var(--good-text)}ul.gates li.bad .mark{color:var(--bad-text)}.mark{flex:0 0 1.1em;font-weight:700}ul.gates.small li{font-size:.84rem;padding:3px 0}
-.sg{flex:1}.sg .row{display:flex;justify-content:space-between;gap:8px}
-.budget{margin:8px 0 12px}.row{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:.92rem}.track{height:6px;background:var(--accent-soft);border-radius:3px;overflow:hidden;margin-top:5px}.fill{height:100%;background:var(--accent);border-radius:3px}.fill.warn{background:var(--warn)}.fill.bad{background:var(--bad)}.fill.ok{background:var(--good)}.sg .track{background:var(--line2)}
-.stack{display:flex;gap:2px;height:14px;border-radius:4px;overflow:hidden;margin:4px 0 8px}.seg.warn{background:var(--warn)}.seg.accent{background:var(--accent)}.seg.neutral{background:var(--neutral)}.seg.ok{background:var(--good)}.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:.88rem;color:var(--text2)}.sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}.sw.warn{background:var(--warn)}.sw.accent{background:var(--accent)}.sw.neutral{background:var(--neutral)}.sw.ok{background:var(--good)}
-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:.88rem}th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line2);vertical-align:top}th{color:var(--muted);font-weight:600;font-size:.75rem;overflow-wrap:normal}td .num{font-weight:500}
-dl.kv{display:grid;grid-template-columns:7.5rem minmax(0,1fr);gap:8px 14px;margin:0;font-size:.92rem}dl.kv dt{color:var(--muted)}dl.kv dd{margin:0}
-details{margin-top:4px}summary{cursor:pointer;color:var(--accent);font-size:.86rem;font-weight:500;user-select:none}.dbody{margin-top:6px}ul.cols{list-style:none;margin:0;padding:0;columns:3 220px;column-gap:18px;font-size:.78rem;line-height:1.5}ul.cols li{break-inside:avoid}
-.note{font-size:.82rem;color:var(--muted);margin:10px 0 0}
+${PG.CSS}
 </style></head><body><div class="wrap">
 <header><h1>${esc(d.project.title)}</h1><div class="meta">SDD dashboard · ${esc(d.project.type)}${d.project.ui ? ' · UI' : ''} · pipeline ${esc(d.pipeline)} · generated ${when(d.generatedAt)} · regenerate with <code>node specs/.sdd/scripts/sdd.cjs dashboard</code></div></header>
 <div class="grid">
 <section class="card"><h2>Pipeline</h2><div class="strip">${strip}</div>
-<div class="meta">lastCompletedStep=${esc(d.state.lastCompletedStep)} (${esc(d.state.stepName || '—')})${d.state.timestamp ? ` at ${when(d.state.timestamp)}` : ''}${d.state.notes ? ` — ${esc(d.state.notes)}` : ''}</div>
+<div class="meta">${d.state.proof ? 'proof build · ' : ''}lastCompletedStep=${esc(d.state.lastCompletedStep)} (${esc(d.state.stepName || '—')})${d.state.timestamp ? ` at ${when(d.state.timestamp)}` : ''}${d.state.notes ? ` — ${esc(d.state.notes)}` : ''}</div>
+${timeLine}
 ${d.state.stage00 ? '<div class="callout">Stage 00 is in progress: a Spec Change Request is open and the pipeline resumes where the transition said.</div>' : ''}
 ${now}${pathList}
 </section>
 <section class="card"><h2>At a glance</h2><div class="tiles">${tiles}</div></section>
 <section class="card c6"><h2>Exit gates for ${d.next ? esc(d.next.id) + ' ' + esc(d.next.label) : '—'}</h2>${d.gates.length ? `<ul class="gates">${d.gates.map(gate).join('')}</ul>` : '<p class="muted">none</p>'}
-<h3>All spec stages <span class="muted">(freshness ignored: what is still missing, not what was done this stage)</span></h3><ul class="gates">${specGates}</ul></section>
+${d.state.proof ? '<h3>All spec stages</h3><p class="muted">They ran in the main workspace: this proof build holds a copy of what was frozen there.</p>' : `<h3>All spec stages <span class="muted">(freshness ignored: what is still missing, not what was done this stage)</span></h3><ul class="gates">${specGates}</ul>`}</section>
 <section class="card c6"><h2>Budgets</h2>${budget('Interview questions', d.budgets.interview.used, d.budgets.interview.budget)}${budget('Prototype versions', d.budgets.prototype.used, d.budgets.prototype.budget)}${budget('Red Team rounds, this iteration', d.budgets.redTeam.used, d.budgets.redTeam.budget)}
 <p class="note">Counts the user can read: never a score, never a block.</p>
 <h2 style="margin-top:20px">Settings</h2><dl class="kv"><dt>Cadence</dt><dd>prototype <b>${esc(s.prototypeCadence)}</b> · equivalence ${esc(s.equivalenceCadence)}</dd><dt>Equivalence</dt><dd>${esc(s.equivalenceTarget)}</dd><dt>Slice cap</dt><dd>${esc(s.sliceCap)} declared outcomes${d.slice && d.slice.cadence === 'rolling' ? ' per accepted slice' : ''}${d.slice ? `<div class="small muted">${sliceText(d.slice)} · ${n(d.slice.total)} in total across ${d.slice.operations} operation(s)</div>` : '<div class="small muted">no contracts yet (Stage 03)</div>'}</dd><dt>Budgets</dt><dd>${s.budgets.interviewQuestions} questions · ${s.budgets.prototypeVersions} versions · ${s.budgets.swarmRounds} rounds</dd><dt>Interfaces</dt><dd>${esc(d.project.interfaces.join(', ') || '—')}</dd></dl></section>
-<section class="card"><h2>Gaps and questions</h2>${gapsBlock}${pendingBlock}</section>
+<section class="card"><h2>Gaps and questions</h2>${gapsBlock}${pendingBlock}${answersBlock}</section>
 <section class="card"><h2>Evidence</h2>${evidence}</section>
+${d.leftOpen ? `<section class="card"><h2>What one build leaves open</h2><dl class="kv">${d.leftOpen.map(x => `<dt>${esc(x.label)}</dt><dd>${esc(x.text)}</dd>`).join('')}</dl><p class="note">What the tools recorded (<code>sdd.cjs proof-facts</code>; the certification report carries the same rows). Counts for your decision on a proof build, a second build made from the frozen set alone and compared with this one: never a score, never a block.</p></section>` : ''}
+<section class="card"><h2>Approvals</h2>${approvals}</section>
 <section class="card"><h2>Prototype versions</h2>${versions}</section>
-<section class="card"><h2>History</h2>${history}<p class="note">quest = interview questions · vers = prototype versions · rounds = Red Team rounds · open/defer = GAPS.md rows · outcomes = declared operation outcomes · cases/probes = oracle cases</p></section>
+<section class="card"><h2>History</h2>${history}<p class="note">Took = wall-clock time from ${ELAPSED_FROM(d.state.proof)}, waiting included; none where no start is recorded (the first stage of an iteration) · Oracle = how long its commands ran in that time, by the reports it wrote · quest = interview questions · vers = prototype versions · rounds = Red Team rounds · open/defer = GAPS.md rows · outcomes = declared operation outcomes · cases/probes = oracle cases</p></section>
 </div></div></body></html>
 `;
 }
@@ -2071,27 +3636,246 @@ function cmdDashboard(p, args) {
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, json ? JSON.stringify(d, null, 2) + '\n' : renderDashboard(d));
   const shown = path.relative(p.root, out).startsWith('..') ? out : L.rel(p.root, out);
-  console.log(`Wrote ${shown}: ${d.next ? `next ${d.next.id} ${d.next.label}, ${d.gates.filter(g => !g.ok).length} gate(s) failing` : 'pipeline complete'}${d.gaps ? `, ${d.gaps.open} open gap(s)` : ''}${d.lock ? `, lock ${d.lock.intact ? 'intact' : 'modified'}` : ''}`);
-  if (args.flags.open) {
-    const cp = require('child_process');
-    const opener = process.platform === 'darwin' ? ['open', [out]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', out]] : ['xdg-open', [out]];
-    try { cp.spawn(opener[0], opener[1], { detached: true, stdio: 'ignore' }).unref(); } catch (e) { console.log(`  could not open a browser: ${e.message}`); }
+  console.log(`Wrote ${shown}: ${d.next ? `next ${d.next.id} ${d.next.label}, ${d.gates.filter(g => !g.ok).length} gate(s) failing` : d.state.proof ? 'proof build complete' : 'pipeline complete'}${d.gaps ? `, ${d.gaps.open} open gap(s)` : ''}${d.lock ? `, lock ${d.lock.intact ? 'intact' : 'modified'}` : ''}`);
+  if (args.flags.open) openInBrowser(out);
+  return 0;
+}
+
+/** Show a page the tool wrote in the user's browser. */
+function openInBrowser(file) {
+  const cp = require('child_process');
+  const opener = process.platform === 'darwin' ? ['open', [file]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', file]] : ['xdg-open', [file]];
+  try { cp.spawn(opener[0], opener[1], { detached: true, stdio: 'ignore' }).unref(); } catch (e) { console.log(`  could not open a browser: ${e.message}`); }
+}
+
+// ========== preview: what a freeze locks, shown before it is approved ==========
+
+const PREVIEW_PAGE = 'freeze-preview.html';
+const PREVIEW_DATA = 'freeze-preview.json';
+const PREVIEW_CMD = 'node specs/.sdd/scripts/sdd.cjs preview';
+/** Where the page of a lock is kept once its freeze is made: specs/logs/freeze-v<N>.html, and .json beside it. */
+const lockPage = n => `freeze-v${n}`;
+
+/** What the last `preview` wrote about itself (the content it is of), or null. */
+function readPreview(p) {
+  const f = path.join(p.logs, PREVIEW_DATA);
+  if (!exists(f)) return null;
+  try { const d = L.readJson(f); return L.isPlainObject(d) && d.mode === 'freeze-preview' ? d : null; } catch { return null; }
+}
+
+/** What SPEC §5 says of each operation or command it names: the rest of the line that opens with its backticked id. */
+function specOperationWords(p) {
+  const out = new Map();
+  const files = L.specFiles(p.root);
+  if (!files.length) return out;
+  const sec = specSection(files.map(f => readText(path.join(p.root, f))).join('\n'), 5) || '';
+  for (const m of sec.matchAll(/^\s*([-*]|\||#+)\s*(?:[\d.]+\s+)?`([A-Za-z_][\w.-]*)`([^\n]*)$/gm)) {
+    if (out.has(m[2])) continue;
+    // A table row says it in its other cells; a bullet or a heading in the rest of its line.
+    const said = m[1] === '|' ? m[3].split('|').map(s => s.trim()).filter(Boolean).join(' — ') : m[3];
+    const rest = said.replace(/^[\s:—–-]+/, '').trim();
+    out.set(m[2], rest.length > 400 ? `${rest.slice(0, 399)}…` : rest);
   }
+  return out;
+}
+
+/** SPEC §9 line by line: the degrees of freedom in the words the spec has for them. */
+function specBoundaryLines(p) {
+  const sec = specSection(L.specText(p.root), 9) || '';
+  return sec.split(/\r?\n/).map(l => l.replace(/^\s*[-*]\s+/, '').trim()).filter(l => l && !/^\|?[\s:|-]+$/.test(l)).map(l => (l.length > 400 ? `${l.slice(0, 399)}…` : l));
+}
+
+/** The Spec Change Requests of the project (Stage 00): specs/changes/SCR-NNN.md → [{ id, title, text }]. */
+function changeRequests(p) {
+  const dir = path.join(p.root, 'specs', 'changes');
+  if (!exists(dir)) return [];
+  return fs.readdirSync(dir).filter(f => /^SCR-[\w.-]+\.md$/i.test(f)).sort().map(f => {
+    const text = readText(path.join(dir, f));
+    const id = f.slice(0, -'.md'.length);
+    return { id, title: ((text.match(/^#\s+(.+?)\s*$/m) || [])[1] || '').replace(new RegExp(`^${L.escapeRegex(id)}\\s*[:—–-]?\\s*`, 'i'), ''), text };
+  });
+}
+
+/** What can name a changed case: the rows of the decision log and the Spec Change Requests, by id. */
+const namingIds = p => [...Object.keys(decisionRows(p)), ...changeRequests(p).map(s => s.id)];
+
+/**
+ * What names each of `ids` as a whole word: the rows of specs/DECISION_LOG.md (an iteration: Stage 04 Part A 10) and
+ * the Spec Change Requests of specs/changes/ (a defect: Stage 00 §3) → { id: [{ id: DECnnn | SCR-NNN, text }] }.
+ */
+function decisionsNaming(p, ids) {
+  const out = Object.fromEntries(ids.map(id => [id, []]));
+  if (!ids.length) return out;
+  const names = (text, id) => new RegExp(`(?<![A-Za-z0-9_-])${L.escapeRegex(id)}(?![A-Za-z0-9_-])`).test(text);
+  const clip = s => (s.length > 160 ? `${s.slice(0, 159)}…` : s);
+  for (const t of exists(p.decisionLog) ? parseTables(readText(p.decisionLog)) : []) {
+    const col = name => t.header.findIndex(h => h.toLowerCase() === name);
+    for (const row of t.rows) {
+      if (!/^DEC\d{3}$/.test(row[0] || '')) continue;
+      const line = row.join(' | ');
+      const text = clip([row[col('decision')], row[col('choice')]].filter(Boolean).join(' → '));
+      for (const id of ids) if (names(line, id)) out[id].push({ id: row[0], text });
+    }
+  }
+  for (const s of changeRequests(p)) for (const id of ids) if (names(s.text, id)) out[id].push({ id: s.id, text: clip(s.title) });
+  return out;
+}
+
+/**
+ * The frozen set as it is now, for the page a user sees before a freeze: the record a lock keeps of it, what differs
+ * from the lock `v` (L.verifyLock; null before the first freeze), and what the page shows. `check` has passed: `ctx`
+ * holds the parsed contracts and what the cases state.
+ *   → { record, shown (one hash over what the page says in words), frozen (the hash a lock of this content gets), page }
+ * `opts.page: false` (a freeze): the first three only. A freeze reads what a page is of; it does not build one.
+ */
+function previewOf(p, r, ctx, v, opts = { page: true }) {
+  const o = ctx.oracle || { cfg: {}, cases: [], asserted: [], items: new Map(), credit: { cases: new Map(), ui: new Map() } };
+  const state = readState(p);
+  const info = projectInfo(p, state);
+  const gaps = readGaps(p).rows || [];
+  const deferredRows = gaps.filter(g => g.status === 'deferred').map(g => ({ id: g.id, text: [g.gap, g['draft assumption']].filter(Boolean).join(' — ') }));
+  const manifest = ctx.manifest || {};
+  const input = {
+    ops: ctx.ops, doc: ctx.doc || null, commands: ctx.commands, errorCodes: ctx.errorCodes, specText: ctx.specText || '', manifest,
+    cfg: o.cfg, cases: o.cases, asserted: o.asserted, items: o.items, credit: o.credit,
+    spoken: specOperationWords(p), boundary: specBoundaryLines(p), deferred: deferredRows, decisions: namingIds(p),
+  };
+  const record = PV.record(input);
+  const kept = v && L.isPlainObject(v.lock.summary) && v.lock.summary.v >= 1 ? v.lock.summary : null;
+  const diff = v ? PV.compare(kept || PV.legacy(v.lock), record) : null;
+  // What names a changed or removed case. `fresh`: the decision or the change request was not there at the last lock (null: that lock kept no list).
+  const touched = diff && diff.cases ? [...diff.cases.changed, ...diff.cases.removed].map(x => x.id) : [];
+  const before = kept && Array.isArray(kept.decisions) ? new Set(kept.decisions) : null;
+  const decisions = Object.fromEntries(Object.entries(decisionsNaming(p, touched)).map(([id, rows]) => [id, rows.map(x => ({ ...x, fresh: before ? !before.has(x.id) : null }))]));
+  const cur = v ? v.current : L.currentLockState(p.root);
+  const shown = PV.shown(record, decisions);
+  if (!opts.page) return { record, shown, frozen: cur.hash };
+
+  // Screens and UI tests are told apart from the last lock by its file hashes, which every lock holds.
+  const mark = f => (!v ? null : v.added.includes(f) ? 'added' : v.modified.includes(f) ? 'changed' : null);
+  const gone = re => (v ? v.removed.filter(f => re.test(f)) : []);
+  const names = exists(p.wireframes) ? fs.readdirSync(p.wireframes).filter(f => f.endsWith('.html')).map(f => f.slice(0, -'.html'.length)).sort() : [];
+  const screens = {
+    rows: names.map(name => {
+      const html = `specs/wireframes/${name}.html`;
+      const aria = `specs/wireframes/${name}${L.UI_REFERENCE_SUFFIX}`;
+      return { name, href: `../wireframes/${encodeURIComponent(name)}.html`, captured: exists(path.join(p.root, aria)), mark: mark(html) === 'added' ? 'added' : mark(html) || mark(aria) ? 'changed' : null };
+    }),
+    removed: gone(/^specs\/wireframes\/[^/]+\.html$/).map(f => path.basename(f, '.html')),
+  };
+  const isUiSpec = f => /\.(spec|test)\.[cm]?[jt]s$/.test(f);
+  const uiSpecs = { rows: L.listFiles(p.uiFixtures).filter(isUiSpec).map(f => L.rel(p.root, f)).map(file => ({ file, mark: mark(file) })), removed: gone(/^specs\/fixtures\/ui\//).filter(isUiSpec) };
+
+  const byFile = new Map();
+  for (const c of o.cases) {
+    if (c.probe || L.isGeneratedProfileCase(c)) continue;
+    if (!byFile.has(c.file)) byFile.set(c.file, []);
+    byFile.get(c.file).push({ id: c.id, title: c.title });
+  }
+
+  // What `oracle.cjs unnoticed` last listed, with whether it read the cases and the configuration as they are now.
+  let unnoticed = null;
+  const un = latestReport(p, 'unnoticed-', x => x.mode === 'unnoticed' && x.target === 'default');
+  if (un && L.isPlainObject(un.alterations)) {
+    const current = exists(p.cases) && un.fixturesHash === L.hashTree(p.cases) && un.configHash === L.hashTree(p.oracleConfig);
+    unnoticed = { current, tried: un.alterations.tried, noticed: un.alterations.noticed, unnoticed: un.alterations.unnoticed, left: un.alterations.leftAsDeclaredFree, lines: (Array.isArray(un.unnoticed) ? un.unnoticed : []).slice(0, 60).map(e => ({ group: e.group, path: e.path, says: e.says })) };
+  }
+
+  const classes = manifest.coverageExemptClasses || {};
+  const classText = c => (typeof c === 'string' ? c : L.isPlainObject(c) ? c.justification || c.reason || c.description || '' : '');
+  const exemptions = Object.fromEntries(Object.entries(manifest.coverageExempt || {}).map(([k, why]) => [k, typeof why === 'string' ? why : L.isPlainObject(why) && why.class ? [why.class, classText(classes[why.class])].filter(Boolean).join(': ') : '']));
+
+  // At Stage 04 the page also holds what the stage asks for besides the lock this freeze writes (its last gate).
+  const gates = !isProof(state) && nextStage(state, info) === '04' ? exitGates('04', p, state, info, { check: { r } }).slice(0, -1).map(([ok, label]) => ({ ok, label })) : null;
+  const page = {
+    title: (readText(p.spec).match(/^#\s+(.+?)\s*$/m) || [])[1] || path.basename(p.root),
+    pipeline: cur.pipeline.version,
+    writtenAt: new Date().toISOString(),
+    frozen: cur.hash,
+    next: v ? v.lock.lockVersion + 1 : 1,
+    base: v ? { version: v.lock.lockVersion, hash: v.lock.hash, frozenAt: v.lock.frozenAt || v.lock.createdAt || null, reason: v.lock.reason || '', recorded: !!kept } : null,
+    unchanged: !!(v && v.valid),
+    record,
+    diff,
+    operations: PV.operations(input),
+    invariants: PV.invariantsOf(input.specText),
+    deferredRows,
+    openGaps: gaps.filter(g => g.status === 'open').length,
+    gapStatus: Object.fromEntries(gaps.map(g => [g.id, g.status])),
+    screens,
+    uiSpecs,
+    suites: [...byFile.entries()].map(([file, cases]) => ({ file, cases })),
+    coverage: r.notes.find(n => n.startsWith('coverage:')) || null,
+    checkWarnings: r.warnings.length,
+    exemptions,
+    unnoticed,
+    decisions,
+    gates,
+    files: { pipeline: v ? L.pipelineLine(v) : null, modified: v ? v.modified : [], added: v ? v.added : [], removed: v ? v.removed : [] },
+  };
+  return { record, shown, frozen: cur.hash, page };
+}
+
+/** After a freeze: the page it was approved on is kept under the lock's number, saying so. → its path, or null when it could not be moved. */
+function keepPreview(p, lock) {
+  try {
+    const name = lockPage(lock.lockVersion);
+    fs.writeFileSync(path.join(p.logs, `${name}.html`), PV.stamp(fs.readFileSync(path.join(p.logs, PREVIEW_PAGE), 'utf8'), lock));
+    fs.copyFileSync(path.join(p.logs, PREVIEW_DATA), path.join(p.logs, `${name}.json`));
+    fs.rmSync(path.join(p.logs, PREVIEW_PAGE));
+    fs.rmSync(path.join(p.logs, PREVIEW_DATA));
+    return `specs/logs/${name}.html`;
+  } catch { return null; }
+}
+
+/** `sdd.cjs preview`: the page a user sees before a freeze. Report-only: it freezes nothing and records no approval. */
+function cmdPreview(p, args) {
+  if (isProof(readState(p))) fail(`preview refused: this workspace is a proof build (${PROOF_SECTION}). Nothing is frozen here: its frozen set is a copy of what the main workspace froze, and the page of that freeze is there.`);
+  const { r, ctx } = runCheck(p, { contractsOnly: false });
+  if (r.errors.length) { r.print('sdd check'); fail('\npreview refused: sdd.cjs check must pass first. A freeze of this set is refused too, and a page of a set that does not check would describe contracts or cases the tool could not read.'); }
+  const v = exists(p.lock) ? L.verifyLock(p.root) : null;
+  const pv = previewOf(p, r, ctx, v);
+  fs.mkdirSync(p.logs, { recursive: true });
+  const out = path.join(p.logs, PREVIEW_PAGE);
+  fs.writeFileSync(out, PV.render(pv.page));
+  L.writeJson(path.join(p.logs, PREVIEW_DATA), {
+    tool: 'sdd', toolVersion: L.TOOL_VERSION, mode: 'freeze-preview', writtenAt: pv.page.writtenAt,
+    // What the page is of: the hash a lock of this frozen set gets, and one hash over what the page showed in words.
+    frozen: pv.frozen, shown: pv.shown,
+    lockVersion: pv.page.next, base: pv.page.base, unchanged: pv.page.unchanged, record: pv.record, diff: pv.page.diff,
+  });
+  PV.lines(pv.page).forEach(l => console.log(l));
+  console.log(pv.page.unchanged
+    ? `Wrote specs/logs/${PREVIEW_PAGE}: the frozen set as lock v${pv.page.base.version} holds it. There is nothing to freeze.`
+    : `Wrote specs/logs/${PREVIEW_PAGE}: what the user sees before approving the freeze (--open shows it in a browser). A freeze is refused unless the page is of the content it locks: after a change to the frozen set, to the deferred gaps or to what names a changed case (a decision, a change request), write it again.`);
+  if (args._[0] === 'freeze') console.log('  Nothing was frozen (--dry-run). `sdd.cjs preview` is this command without the word a rule of the agent asks the user about.');
+  if (args.flags.open) openInBrowser(out);
   return 0;
 }
 
 function cmdFreeze(p, args) {
+  // With --dry-run it is never a freeze, whatever else the command holds.
+  if (args.flags['dry-run'] !== undefined) return cmdPreview(p, args);
   const reason = args.flags.reason;
   const by = args.flags['approved-by'];
+  if (isProof(readState(p))) fail(`freeze refused: this workspace is a proof build (${PROOF_SECTION}). Its frozen set is a copy: a change to the spec is made and approved in the main workspace (Stage 00 there), and \`sdd.cjs export ${p.root} --update\` there brings this copy to the new lock, or restores it when a file was changed here.`);
   if (typeof reason !== 'string' || typeof by !== 'string') fail('freeze requires --reason "<why>" and --approved-by "<who approved>"');
+  if (!AP.inForm('freeze', process.argv)) fail(AP.formRefusal('freeze'));
   const { r, ctx } = runCheck(p, { contractsOnly: false });
   if (r.errors.length) { r.print('sdd check'); fail('\nfreeze refused: sdd.cjs check must pass first'); }
   const prev = exists(p.lock) ? L.verifyLock(p.root) : null;
   if (prev && prev.valid) { console.log(`Lock v${prev.lock.lockVersion} already matches the frozen set; nothing to freeze.`); return 0; }
   const cur = L.currentLockState(p.root);
+  // The user approves what a page showed them: `sdd.cjs preview` wrote it, and it is of this exact content.
+  const pv = previewOf(p, r, ctx, prev, { page: false });
+  const held = readPreview(p);
+  const stale = !held ? `there is no preview of it (specs/logs/${PREVIEW_PAGE})`
+    : held.frozen !== cur.hash ? `the frozen set changed after its preview was written (${held.writtenAt})`
+      : held.shown !== pv.shown ? `the deferred gaps, or what names a changed case (a decision, a change request), changed after its preview was written (${held.writtenAt})` : null;
+  if (stale) fail(`freeze refused: ${stale}. A freeze records the user's approval of what a page showed them:\n  ${PREVIEW_CMD}\nwrites that page: what the freeze locks, in words, and what differs from the last lock. Show it to the user, then freeze.`);
   const now = new Date().toISOString();
   const history = prev
-    ? [...(prev.lock.history || []), { lockVersion: prev.lock.lockVersion, frozenAt: prev.lock.frozenAt, reason: prev.lock.reason, approvedBy: prev.lock.approvedBy, hash: prev.lock.hash, pipeline: prev.lock.pipeline ? prev.lock.pipeline.version : null }]
+    ? [...(prev.lock.history || []), { lockVersion: prev.lock.lockVersion, frozenAt: prev.lock.frozenAt, reason: prev.lock.reason, approvedBy: prev.lock.approvedBy, ...(prev.lock.approval ? { approval: prev.lock.approval } : {}), ...(prev.lock.preview ? { preview: prev.lock.preview } : {}), hash: prev.lock.hash, pipeline: prev.lock.pipeline ? prev.lock.pipeline.version : null }]
     : [];
   const lock = {
     tool: 'sdd',
@@ -2100,6 +3884,8 @@ function cmdFreeze(p, args) {
     frozenAt: now,
     reason,
     approvedBy: by,
+    // How this command was run, as far as the tool can see (approvals.cjs). For the reader: not part of the hash, read by no gate.
+    approval: AP.context(p.root),
     hash: cur.hash,
     // The pipeline (specs/.sdd/** except the state file) pinned as one entry: its version and one hash over its files.
     pipeline: cur.pipeline,
@@ -2107,6 +3893,10 @@ function cmdFreeze(p, args) {
     files: cur.files,
     // Baseline for the next slice's cap (sliceCapGate counts only outcomes not in this list). Not part of the hash.
     outcomes: declaredOutcomes(ctx).sort(),
+    // What this lock holds, in words: the baseline the next preview compares with (preview.cjs). Not part of the hash.
+    summary: pv.record,
+    // The page the user was shown before this freeze, and where it is kept. Not part of the hash, read by no gate.
+    preview: { writtenAt: held.writtenAt, page: `specs/logs/${lockPage(prev ? prev.lock.lockVersion + 1 : 1)}.html` },
     history,
   };
   if (prev) {
@@ -2117,7 +3907,10 @@ function cmdFreeze(p, args) {
     prev.removed.forEach(f => console.log(`  - ${f}`));
   }
   L.writeJson(p.lock, lock);
+  const page = keepPreview(p, lock);
   console.log(`Frozen ${Object.keys(cur.files).length} spec file(s) + pipeline ${cur.pipeline.version} as lock v${lock.lockVersion} (${cur.hash.slice(0, 12)}) → specs/spec.lock.json`);
+  console.log(`  approved by ${by}; the command ran ${AP.how(lock.approval)} (\`sdd.cjs approvals\`)`);
+  console.log(`  the page shown before it: ${page || `specs/logs/${PREVIEW_PAGE} (it could not be moved to ${lock.preview.page})`}`);
   return 0;
 }
 
@@ -2152,13 +3945,15 @@ function cmdTransition(p, args) {
   }
   let order = orderCheck(stage, state, info);
   const override = args.flags.override;
-  if (!order[0] && typeof override === 'string') {
+  if (!order[0] && typeof override === 'string' && !isProof(state)) {
     if (!/^DEC\d+$/.test(override) || !new RegExp(`\\b${override}\\b`).test(readText(p.decisionLog))) fail(`--override ${override} must cite a DECnnn entry in specs/DECISION_LOG.md recording the user's decision`);
     order = [true, `order overridden by ${override}`];
   }
   const approvedBy = typeof args.flags['approved-by'] === 'string' ? args.flags['approved-by'].trim() : '';
+  if (stage === '02' && approvedBy && !AP.inForm('acceptance', process.argv)) fail(AP.formRefusal('acceptance'));
   const release = !!args.flags.release;
-  const gates = [order, ...exitGates(stage, p, state, info, { resume, approvedBy, release })];
+  // A stage that a proof build does not have is refused for that one reason: its gates would list work that belongs elsewhere.
+  const gates = isProof(state) && stage !== '05' ? [order] : [order, ...exitGates(stage, p, state, info, { resume, approvedBy, release })];
   printGates(`Exit gates for ${L.STAGES[stage].name}:`, gates);
   if (gates.some(([ok]) => !ok)) { console.log('\n✗ transition refused: fix the failing gates first.'); return 1; }
 
@@ -2168,6 +3963,9 @@ function cmdTransition(p, args) {
     // Resume means "that stage is next": 01b is reached from -1 (the extension's "Pending Adoption").
     last = resume === '01b' ? -1 : L.STAGES[resume].num - 1;
     note = `${note}; resume at ${L.STAGES[resume].name}`;
+  } else if (isProof(state) && stage === '05') {
+    last = completedValue('05', info.ui);
+    note = `${note}; proof build complete (compared from the main workspace: no Stage 06 or 07 here)`;
   } else if (!info.ui && stage === '05') {
     last = 6;
     note = `${note}; 06 skipped (non-UI project)`;
@@ -2176,27 +3974,197 @@ function cmdTransition(p, args) {
   if (stage === '07' && release) note = `${note}; release certification (L2)`;
   const v = exists(p.lock) ? L.verifyLock(p.root) : null;
   const now = new Date().toISOString();
+  // Certified: what the build answered to every case and probe becomes the baseline of this lock (repeatGate
+  // has just accepted the report and its observations). Done first, so a failure here leaves the state untouched.
+  const graded = info.interfaces.some(i => i !== 'browser'); // the projects whose Stage 07 gates include repeatGate
+  const certified = stage === '07' && graded ? latestReport(p, 'repeat-', x => x.target === 'default') : null;
+  const kept = certified ? L.keepBaseline(p, certified, now) : null;
+  // What each working file says now: the stage that begins here is asked for something else in the ones it writes (fileGate).
+  const working = stageFilesSaid(p.root);
   // Preserve unknown fields: other tools (e.g. the SDD VS Code extension) share this file.
   const next = { ...state, lastCompletedStep: last, stepName: L.STAGES[stage].name, projectType: info.projectType, timestamp: now, notes: note };
   L.writeJson(p.state, next);
   fs.mkdirSync(p.logs, { recursive: true });
   const record = { ts: now, completed: L.STAGES[stage].name, resume: resume ? L.STAGES[resume].name : null, lastCompletedStep: last, lockHash: v && v.valid ? v.lock.hash : null, note };
+  // A proof build's stage began when `export` opened it: the one start that is recorded and is not a transition.
+  if (proofOpenedAt(state)) record.since = proofOpenedAt(state);
   if (stage === '02') {
     record.approvedBy = approvedBy; // the user's acceptance of the prototype (never self-attested in a file the agent writes)
+    record.approval = AP.context(p.root); // how this command was run, as far as the tool can see: for the reader, read by no gate
     Object.assign(record, acceptedOutcomes(p)); // what this slice declares: the per-slice cap under a rolling cadence reads it at Stage 03
+    // What the user was shown, where it is kept: the gate has just held it to the last version row. Stages 03 and
+    // 04 hold the file to this hash, so what was accepted cannot become something else.
+    const shown = demoKept(p).versions.pop();
+    if (shown) record.demo = { version: shown.version, keptAt: shown.keptAt, hash: L.hashFile(shown.file), answers: shown.answers };
   }
   if (stage === '07') record.release = release;
-  record.metrics = stageMetrics(p); // where the time went: rounds, gaps, outcomes, cases per stage, comparable across projects
+  if (certified) record.baseline = { cases: certified.observed.cases, observedAt: certified.finishedAt, hash: kept.hash, comparedWith: certified.baseline ? certified.baseline.certifiedAt : null };
+  record.metrics = stageMetrics(p, record.since); // where the time went: rounds, gaps, outcomes, cases per stage, comparable across projects
   // These open a new iteration: Stage 03's round cap counts swarm-log headings from here (swarmRounds).
   if (['00', '01', '01b'].includes(stage)) record.swarmHeadings = swarmHeadings(p);
+  record.working = working;
   fs.appendFileSync(p.transitions, JSON.stringify(record) + '\n');
   writeDecisionFingerprint(p, now); // the log is append-only from here: `check` warns when an earlier row changes
   console.log(`\n✓ ${L.STAGES[stage].name} complete → lastCompletedStep=${last}. ${note}`);
+  if (isProof(state) && stage === '05') proofDone(p, info).forEach(l => console.log(l));
+  if (record.approval) console.log(`  accepted by ${approvedBy}; the command ran ${AP.how(record.approval)} (\`sdd.cjs approvals\`)`);
+  if (record.demo) console.log(`  demo: ${record.demo.version} is on record as the version accepted (${DM.KEPT_DIR}/${record.demo.version}.md); \`oracle.cjs demo --replay\` after each hardening round lists every answer that changed since`);
+  if (certified) console.log(`  baseline: what the build answered to ${certified.observed.cases} case(s) and probe(s) → specs/logs/oracle/${L.BASELINE_FILE} (after a change that leaves the frozen set alone, \`oracle.cjs repeat\` compares the build with it)`);
   try { fs.writeFileSync(path.join(p.logs, DASHBOARD_FILE), renderDashboard(dashboardData(p))); console.log(`  dashboard: specs/logs/${DASHBOARD_FILE} (open it in a browser; \`sdd.cjs dashboard\` regenerates it any time)`); } catch { /* a derived page never blocks a transition */ }
   return 0;
 }
 
+// ========== approvals ==========
+
+/** Every approval on record, oldest first: each accepted prototype and each freeze, with how its command was run. */
+function approvalRows(p) {
+  const rows = readTransitions(p).filter(t => t.approvedBy).map(t => ({ at: t.ts || null, what: 'prototype accepted', by: t.approvedBy, approval: t.approval || null }));
+  let lock = null;
+  if (exists(p.lock)) { try { lock = L.readJson(p.lock); } catch { /* an unreadable lock is `verify`'s to report */ } }
+  if (lock) {
+    for (const l of [...(Array.isArray(lock.history) ? lock.history : []), lock]) {
+      // `page`: the page the user was shown before that freeze, when the lock names one and it is still there.
+      const page = l.preview && typeof l.preview.page === 'string' && exists(path.join(p.root, l.preview.page)) ? l.preview.page : null;
+      rows.push({ at: l.frozenAt || l.createdAt || null, what: `freeze, lock v${l.lockVersion}${l.reason ? `: ${l.reason}` : ''}`, by: l.approvedBy || '', approval: l.approval || null, page });
+    }
+  }
+  return rows.sort((a, b) => String(a.at || '').localeCompare(String(b.at || ''))).map(r => ({ ...r, how: AP.how(r.approval) }));
+}
+
+/** For `status`: whether the agent that runs this shell is set to ask the user before an approval. Null when no known agent runs it, or none of its rules is shipped. */
+function askLine(p) {
+  const here = AP.context(p.root);
+  const agent = here.agent ? AP.agentById(here.agent) : null;
+  if (!agent || here.askRules === null) return null;
+  return here.askRules
+    ? `${agent.name} asks the user before it runs \`freeze\` or \`transition --completed 02\` (\`sdd.cjs approvals\`)`
+    : `${agent.name} is not set to ask the user before it runs \`freeze\` or \`transition --completed 02\` — the user's call: \`sdd.cjs approvals --install ${agent.id}\``;
+}
+
+const APPROVALS_NOTE = 'What the tool saw when each command ran, for the reader: no gate reads it. A terminal: a person typed the command, or an agent whose shell has one. Ask rules in place: that agent\'s settings in this project held the shipped rules, which make it ask the user before it runs the command; the tool sees the settings, not the prompt. What a rule cannot catch: specs/.sdd/_config/approval-prompts/README.md.';
+
+/** Report-only: the approvals on record and how each command was run. `--install <agent>`: add that agent's ask-first rules to the project's settings. */
+function cmdApprovals(p, args) {
+  const shipped = AP.AGENTS.filter(a => AP.shippedFile(a));
+  const want = args.flags.install;
+  if (want !== undefined) {
+    const agent = typeof want === 'string' ? AP.agentById(want) : null;
+    if (!agent || !AP.shippedFile(agent)) fail(`approvals --install <agent>: ${typeof want === 'string' ? `no rules are shipped for "${want}"` : 'name the agent'} (shipped: ${shipped.map(a => a.id).join(', ') || 'none'})`);
+    const r = AP.install(p.root, agent);
+    if (!r.done) {
+      console.log(`✗ ${r.file} was not written: ${r.why}.`);
+      if (r.byHand.length) { console.log('  Add by hand:'); r.byHand.forEach(l => console.log(`    ${l}`)); }
+      return 1;
+    }
+    if (r.done === 'in place') console.log(`✓ ${r.file} already holds the rules; nothing was written.`);
+    else {
+      console.log(`✓ ${r.done === 'created' ? `Created ${r.file} with` : `Added to ${r.file} (everything else in it is as it was):`} ${r.added.length} rule(s)`);
+      r.added.forEach(l => console.log(`    ${l}`));
+    }
+    console.log(`${agent.name} asks the user before it runs \`freeze\` or \`transition --completed 02\` in a session started in this folder (one that is open may have to be started again). Try it once, and read what a rule cannot catch: specs/.sdd/_config/approval-prompts/README.md.`);
+    return 0;
+  }
+  const rows = approvalRows(p);
+  const agents = AP.agents(p.root);
+  const here = AP.context(p.root);
+  if (args.flags.json) { process.stdout.write(JSON.stringify({ approvals: rows, agents, here: { ...here, how: AP.how(here) } }, null, 2) + '\n'); return 0; }
+  console.log('Approvals on record (each accepted prototype, each freeze) and how the command was run');
+  if (!rows.length) console.log('  none yet');
+  else {
+    const cells = rows.map(r => [String(r.at || '').replace('T', ' ').slice(0, 16), r.what, r.by, `${r.how}${r.page ? `; shown before it: ${r.page}` : ''}`]);
+    const widths = [0, 1, 2].map(i => Math.max(...cells.map(c => c[i].length)));
+    for (const c of cells) console.log(`  ${c[0].padEnd(widths[0])}  ${c[1].padEnd(widths[1])}  ${c[2].padEnd(widths[2])}  ${c[3]}`);
+  }
+  console.log('\nAsking first: the agents that can be set to ask the user before they run `freeze` or `transition --completed 02`');
+  for (const a of agents.filter(x => x.shipped)) {
+    console.log(`  ${a.name}: ${a.inPlace ? 'rules in place' : `not set → node specs/.sdd/scripts/sdd.cjs approvals --install ${a.id} (adds them to ${a.file})`}${a.unreadable ? ` — could not read ${a.unreadable}` : ''}`);
+  }
+  const named = agents.filter(x => !x.shipped).map(x => x.name);
+  if (named.length) console.log(`  ${named.join(', ')}: named in the record when one runs the command; no rules are shipped for ${named.length > 1 ? 'them' : 'it'} (specs/.sdd/_config/approval-prompts/README.md says what each one's own settings offer)`);
+  console.log(`\nThis command ran ${AP.how(here)}.`);
+  console.log(APPROVALS_NOTE);
+  return 0;
+}
+
+/** What a kept or carried prediction is, said where one is handed back to an author (oracle-standard.md §Predictor workspace). */
+const PREDICTION_STANDS = 'A kept or carried prediction has the same requests, cites text that has not changed since its author read it, and runs against the same environment: the hooks of its case, the seed data, the adapters, the error table of the profile, and the buildEnv, principals and observedHeaders of oracle.config.json. A change that decides a case without being cited by it (a general rule added in another section) is not followed here: name that case to the author as well.';
+
+/** The earlier imports carried predictions came through, each with what it declared of its author (PR.carriedBy). */
+const cameThrough = (earlier, shown = a => a) => earlier.map(e => `${e.from}, ${e.author ? `declared there as "${shown(e.author)}"` : 'with no declaration on record'}`).join('; ');
+
+/** The cases left to predict, each with its reason; the cases that share a reason are named together. */
+function openCases(open) {
+  const groups = [];
+  for (const o of open) {
+    const g = groups.find(x => x.why === (o.why || ''));
+    if (g) g.ids.push(o.id);
+    else groups.push({ why: o.why || '', ids: [o.id] });
+  }
+  return groups.map(g => (!g.why ? g.ids.join(', ') : g.ids.length === 1 ? `${g.ids[0]} (${g.why})` : `${g.ids.join(', ')} (each: ${g.why})`)).join('; ');
+}
+
+/** `--predictor <dir>`, or `--predictor` with the directory as the positional argument. */
+const predictorDir = args => (typeof args.flags.predictor === 'string' ? args.flags.predictor : args._[1]);
+
+/** Run a step of predictor.cjs; what it refuses is this command's failure. */
+function refusable(fn) {
+  try { return fn(); } catch (e) { if (e instanceof PR.Refusal) fail(e.message); throw e; }
+}
+
+function exportPredictor(p, args) {
+  const dir = predictorDir(args);
+  // "--predictions a, b" reaches this command as a list of one directory and a word of its own
+  const stray = args._.slice(typeof args.flags.predictor === 'string' ? 1 : 2);
+  if (stray.length) fail(`export --predictor: "${stray[0]}" is not read: a flag takes one word (--predictions takes its directories separated by a comma and nothing else)`);
+  const r = refusable(() => PR.exportWorkspace(p, { dir, requests: args.flags.requests, predictions: args.flags.predictions, update: !!args.flags.update }));
+  console.log(`${r.updated ? 'Updated' : 'Exported'} the predictor workspace ${r.out}: ${r.inputs.length} file(s) to read, ${r.cases.length} request(s) to predict in ${r.files.length} file(s) under ${PR.PREDICT_DIR}/${r.skipped ? ` (${r.skipped} probe(s) and generated profile case(s) left out: they are not predicted)` : ''}`);
+  if (r.updated) console.log(`  files that changed since it was last written: ${r.changed.length ? r.changed.join(', ') : 'none'}`);
+  if (r.unfinished) console.log('  ⚠ the last update of this workspace did not finish. What it was putting into a case from an earlier import, or from a case of another id, is taken from its import again where that is named (--predictions), and asked for again where it is not. What it did not reach is read as before.');
+  if (r.altered.length) console.log(`  ⚠ changed in the workspace itself, and written again as the project has them: ${r.altered.join(', ')}.${r.lost.length ? '' : ' A prediction was kept only where the text it cites was, in the workspace, the text of the project.'}`);
+  const left = r.added.filter(f => !r.inputs.includes(f));
+  if (r.added.length) console.log(`  ⚠ put into the workspace, and not exported into it: ${r.added.join(', ')}.${left.length ? ` Remove ${left.join(', ')}: the project has no such file, and an import refuses the workspace with it.` : ''}`);
+  if (r.lost.length) console.log(`  ⚠ no prediction of this workspace was kept: what its author was given is not on record. ${r.lost.join(', ')} ${r.lost.length > 1 ? 'are' : 'is'} not, in the workspace, what was exported, and the project has not kept that either.`);
+  if (r.updated || r.carriedFrom) {
+    console.log(`  predictions kept: ${r.kept.length}${r.carriedFrom ? `; carried over from ${r.carriedFrom} (${r.carriedFrom.includes(', ') ? 'earlier imports' : 'an earlier import'}): ${r.carriedIn.length}` : ''}${r.dropped.length ? `; dropped, no longer asked: ${r.dropped.join(', ')}` : ''}`);
+    console.log(`  to predict: ${r.open.length ? openCases(r.open) : 'nothing new'}`);
+    for (const u of r.unused) console.log(`  of ${u.dir}, not among these requests: ${idList(u.ids, 12)} (a prediction goes to the case with the same setup and requests, whatever its id)`);
+    if (r.kept.length || r.carriedIn.length) console.log(`  ${PREDICTION_STANDS}`);
+  }
+  console.log('Not in it: the prototype\'s code, specs/changes/ (recordings, other predictions), specs/logs/, specs/fixtures/cases/, DECISION_LOG.md, GAPS.md.');
+  console.log('Next: the spec-only author works in that folder and nowhere else — a fresh agent session opened on it (a different model family when available), or a sub-agent whose whole instruction is:');
+  console.log(`  Work only in ${r.out}. Read AGENTS.md there first and do what it says.`);
+  console.log(`Then: node specs/.sdd/scripts/sdd.cjs import --predictor ${dir} --out specs/changes/<dir>`);
+  return 0;
+}
+
+function cmdImport(p, args) {
+  if (args.flags.predictor === undefined) fail('import requires --predictor <dir> (a workspace written by sdd.cjs export --predictor) and --out <dir under specs/changes/>');
+  const dir = predictorDir(args);
+  const author = args.flags.author;
+  if (author !== undefined && (typeof author !== 'string' || !author.trim())) fail('import --predictor: --author takes who wrote the prediction, in words: the model and the kind of session, or a person (--author "<model>, fresh session on the folder")');
+  const r = refusable(() => PR.importPrediction(p, { dir, out: args.flags.out, author }));
+  if (r.problems) {
+    console.log(`Not imported: ${r.problems.length} problem(s) with the prediction in ${dir}.`);
+    for (const x of r.problems) console.log(`  ✗ ${x}`);
+    console.log('The author corrects it in the workspace (these lines say nothing of any answer: they may be passed on as they are), then import again.');
+    return 1;
+  }
+  console.log(`Imported ${r.receipt.cases} prediction(s) in ${r.receipt.files.length} file(s) → ${r.receipt.out} (receipt: ${L.rel(p.root, r.receiptFile)})`);
+  console.log(r.receipt.author
+    ? `Author, as declared: "${r.receipt.author}" (kept with the receipt; no tool can check it).`
+    : 'No author declared: --author "<the model and the kind of session, or a person>" keeps who wrote it with the receipt (sdd.cjs proof-facts repeats it to the user).');
+  if (r.receipt.carried) {
+    const earlier = PR.carriedBy(r.receipt.carried);
+    console.log(`${r.receipt.carried.cases} of them were carried over and not written in this workspace${earlier.length ? `: they came through ${cameThrough(earlier)}` : ''}. A declaration made here is of the others.`);
+  }
+  if (r.unrecorded) console.log('What these predictions were read from is not on record: the workspace was brought up to date, or took predictions in, under an earlier version of the tools, which kept a prediction whatever had changed. A later export does not carry them over.');
+  if (r.changed.length) console.log(`⚠ ${r.changed.length} file(s) changed in the project since the author was given them (${r.changed.join(', ')}): the prediction reads the earlier text. sdd.cjs export --predictor ${dir} --update, the author predicts the affected cases again, then import again.`);
+  console.log(`Next: node specs/.sdd/scripts/oracle.cjs diff-expect --a <the other side> --b ${r.receipt.out} --label <name>`);
+  return 0;
+}
+
 function cmdExport(p, args) {
+  if (args.flags.predictor !== undefined) return exportPredictor(p, args);
   const dir = args._[1];
   if (!dir) fail('export requires a target directory');
   const out = path.resolve(dir);
@@ -2224,7 +4192,13 @@ function cmdExport(p, args) {
     else fs.copyFileSync(src, dst);
   };
   for (const f of frozen) copy(f);
-  copy('specs/spec.lock.json');
+  // The lock without the record a freeze keeps for the next preview: it quotes the deferred gaps of specs/GAPS.md,
+  // which is no part of the frozen set (a draft assumption there is what build A did where the spec is silent).
+  copy('specs/spec.lock.json', t => {
+    const { summary, preview, ...lock } = JSON.parse(t);
+    if (Array.isArray(lock.history)) lock.history = lock.history.map(({ preview: shownThen, ...h }) => h);
+    return JSON.stringify(lock, null, 2) + '\n';
+  });
   if (exists(p.phases)) {
     // Fresh export: every task unchecked. Update: keep B's progress on tasks whose text is unchanged.
     const doneInB = new Set(bPhases.split(/\r?\n/).filter(l => /^\s*- \[x\]/i.test(l)).map(l => l.replace(/^\s*- \[x\]/i, '').trim()));
@@ -2241,16 +4215,25 @@ function cmdExport(p, args) {
     for (const f of ['AGENTS.md', 'CLAUDE.md', '.cursorrules']) fs.writeFileSync(path.join(out, f), entry);
   }
   const state = readState(p);
+  const exportedAt = new Date().toISOString();
+  // When the stage of that workspace began: now, unless this resyncs a build that is not finished, whose start stays
+  // what it was (sdd.cjs metrics there counts the stage from it; a workspace of an earlier pipeline kept it as `timestamp`).
+  const unfinished = bState && bState.lastCompletedStep <= 4 ? bState.stageOpenedAt || bState.timestamp : null;
   L.writeJson(path.join(out, 'specs/.sdd/_config/sdd-state.json'), {
     ...(bState || {}),
     lastCompletedStep: bState ? Math.min(bState.lastCompletedStep, 4) : 4,
     stepName: L.STAGES['04'].name,
     projectType: projectInfo(p, state).projectType,
-    timestamp: new Date().toISOString(),
-    notes: `Independent equivalence build ${update ? 'resynced to' : 'exported from'} lock v${v.lock.lockVersion} (${v.lock.hash.slice(0, 12)}). Build with Stage 05 using ONLY these files.`,
+    timestamp: exportedAt,
+    stageOpenedAt: typeof unfinished === 'string' && Number.isFinite(Date.parse(unfinished)) ? unfinished : exportedAt,
+    // What the working files of that workspace say now: its stage is asked for something else in its Decision Inventory.
+    working: { at: exportedAt, files: stageFilesSaid(out) },
+    proofBuild: true, // build B is compared, never shipped: Stage 05 is its only stage (isProof)
+    notes: `Proof build (build B) ${update ? 'resynced to' : 'exported from'} lock v${v.lock.lockVersion} (${v.lock.hash.slice(0, 12)}). Build with Stage 05 using ONLY these files.`,
   });
   console.log(`${update ? 'Resynced' : 'Exported'} ${frozen.length} frozen file(s) (${Object.keys(v.lock.files).length} spec + pipeline ${v.lock.pipeline.version}) ${update ? 'into' : 'to'} ${out}`);
-  console.log('Next: open that directory in a FRESH agent session (no access to the first implementation) and run Stage 05.');
+  if (bState && !isProof(bState)) console.log(`That workspace is now a proof build: its Stage 05 no longer asks for the reconciliation and nothing follows it; it asks for a "**Run:** <start command>" line in ${PROOF_INVENTORY}.`);
+  console.log(`Next: open that directory in a FRESH agent session (no access to the first implementation) and run Stage 05 there. It is a proof build: the Decision Inventory, the build and the oracle loop, complete after Stage 05 (${PROOF_SECTION}).`);
   return 0;
 }
 
@@ -2258,7 +4241,7 @@ function main() {
   const args = L.parseArgs(process.argv.slice(2));
   const root = typeof args.flags.root === 'string' ? path.resolve(args.flags.root) : L.defaultRoot();
   const p = L.projectPaths(root);
-  const commands = { status: cmdStatus, check: cmdCheck, freeze: cmdFreeze, verify: cmdVerify, transition: cmdTransition, export: cmdExport, readiness: cmdReadiness, agenda: cmdAgenda, metrics: cmdMetrics, 'spec-outline': cmdSpecOutline, upgrade: cmdUpgrade, dashboard: cmdDashboard };
+  const commands = { status: cmdStatus, check: cmdCheck, preview: cmdPreview, freeze: cmdFreeze, verify: cmdVerify, transition: cmdTransition, export: cmdExport, import: cmdImport, readiness: cmdReadiness, approvals: cmdApprovals, agenda: cmdAgenda, metrics: cmdMetrics, 'proof-facts': cmdProofFacts, 'spec-outline': cmdSpecOutline, cites: cmdCites, phases: cmdPhases, upgrade: cmdUpgrade, dashboard: cmdDashboard };
   const cmd = commands[args._[0]];
   if (!cmd) { console.log(USAGE); return args._[0] ? 2 : 0; }
   return cmd(p, args);

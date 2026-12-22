@@ -3,7 +3,7 @@
 ## 0. Meta
 - Project type: backend-service
 - Interfaces: http
-- Equivalence target: L2 equivalence-verified
+- Equivalence target: L1 oracle-conformant, one build
 
 ## 1. Scope
 - In scope: create, read, list, edit, publish and delete short text notes over HTTP.

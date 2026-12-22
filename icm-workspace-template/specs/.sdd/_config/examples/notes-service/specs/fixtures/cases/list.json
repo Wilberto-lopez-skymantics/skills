@@ -38,9 +38,6 @@
               "etag": "\"v1\"",
               "location": {
                 "$regex": "^/notes/[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
-              },
-              "idempotent-replay": {
-                "$absent": true
               }
             },
             "body": {
@@ -81,9 +78,6 @@
               "etag": "\"v1\"",
               "location": {
                 "$regex": "^/notes/[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
-              },
-              "idempotent-replay": {
-                "$absent": true
               }
             },
             "body": {
@@ -124,9 +118,6 @@
               "etag": "\"v1\"",
               "location": {
                 "$regex": "^/notes/[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
-              },
-              "idempotent-replay": {
-                "$absent": true
               }
             },
             "body": {
@@ -160,13 +151,7 @@
           "expect": {
             "status": 200,
             "headers": {
-              "content-type": "application/json",
-              "etag": {
-                "$absent": true
-              },
-              "idempotent-replay": {
-                "$absent": true
-              }
+              "content-type": "application/json"
             },
             "body": {
               "data": [
@@ -221,13 +206,7 @@
           "expect": {
             "status": 200,
             "headers": {
-              "content-type": "application/json",
-              "etag": {
-                "$absent": true
-              },
-              "idempotent-replay": {
-                "$absent": true
-              }
+              "content-type": "application/json"
             },
             "body": {
               "data": [
@@ -255,225 +234,393 @@
       ]
     },
     {
-      "id": "NOTE-032",
-      "title": "Out-of-range or non-integer limit is 422",
+      "id": "NOTE-037",
+      "title": "Without limit a page holds 20 notes, also when it starts at a cursor",
       "phase": 3,
       "derivedFrom": [
         "profile PAGE-1",
-        "profile ERR-3"
-      ],
-      "steps": [
-        {
-          "http": {
-            "method": "GET",
-            "path": "/notes",
-            "query": {
-              "limit": 0
-            }
-          },
-          "expect": {
-            "status": 422,
-            "headers": {
-              "content-type": "application/problem+json",
-              "etag": {
-                "$absent": true
-              }
-            },
-            "body": {
-              "type": "https://errors.notes.example/VALIDATION_ERROR",
-              "title": "Validation failed",
-              "status": 422,
-              "detail": {
-                "$type": "string"
-              },
-              "instance": "/notes",
-              "code": "VALIDATION_ERROR",
-              "retryable": false,
-              "errors": [
-                {
-                  "in": "query",
-                  "pointer": "limit",
-                  "issue": "minimum"
-                }
-              ]
-            }
-          }
-        },
-        {
-          "http": {
-            "method": "GET",
-            "path": "/notes",
-            "query": {
-              "limit": 101
-            }
-          },
-          "expect": {
-            "status": 422,
-            "headers": {
-              "content-type": "application/problem+json",
-              "etag": {
-                "$absent": true
-              }
-            },
-            "body": {
-              "type": "https://errors.notes.example/VALIDATION_ERROR",
-              "title": "Validation failed",
-              "status": 422,
-              "detail": {
-                "$type": "string"
-              },
-              "instance": "/notes",
-              "code": "VALIDATION_ERROR",
-              "retryable": false,
-              "errors": [
-                {
-                  "in": "query",
-                  "pointer": "limit",
-                  "issue": "maximum"
-                }
-              ]
-            }
-          }
-        },
-        {
-          "http": {
-            "method": "GET",
-            "path": "/notes",
-            "query": {
-              "limit": "abc"
-            }
-          },
-          "expect": {
-            "status": 422,
-            "headers": {
-              "content-type": "application/problem+json",
-              "etag": {
-                "$absent": true
-              }
-            },
-            "body": {
-              "type": "https://errors.notes.example/VALIDATION_ERROR",
-              "title": "Validation failed",
-              "status": 422,
-              "detail": {
-                "$type": "string"
-              },
-              "instance": "/notes",
-              "code": "VALIDATION_ERROR",
-              "retryable": false,
-              "errors": [
-                {
-                  "in": "query",
-                  "pointer": "limit",
-                  "issue": "type"
-                }
-              ]
-            }
-          }
-        }
-      ]
-    },
-    {
-      "id": "NOTE-033",
-      "title": "Unknown query parameter is 422",
-      "phase": 3,
-      "derivedFrom": [
-        "profile SER-8"
-      ],
-      "steps": [
-        {
-          "http": {
-            "method": "GET",
-            "path": "/notes",
-            "query": {
-              "sort": "title"
-            }
-          },
-          "expect": {
-            "status": 422,
-            "headers": {
-              "content-type": "application/problem+json",
-              "etag": {
-                "$absent": true
-              }
-            },
-            "body": {
-              "type": "https://errors.notes.example/VALIDATION_ERROR",
-              "title": "Validation failed",
-              "status": 422,
-              "detail": {
-                "$type": "string"
-              },
-              "instance": "/notes",
-              "code": "VALIDATION_ERROR",
-              "retryable": false,
-              "errors": [
-                {
-                  "in": "query",
-                  "pointer": "sort",
-                  "issue": "additionalProperties"
-                }
-              ]
-            }
-          }
-        }
-      ]
-    },
-    {
-      "id": "NOTE-034",
-      "title": "Invalid cursor is 422 format",
-      "phase": 3,
-      "derivedFrom": [
-        "profile PAGE-1"
-      ],
-      "steps": [
-        {
-          "http": {
-            "method": "GET",
-            "path": "/notes",
-            "query": {
-              "cursor": "!!"
-            }
-          },
-          "expect": {
-            "status": 422,
-            "headers": {
-              "content-type": "application/problem+json",
-              "etag": {
-                "$absent": true
-              }
-            },
-            "body": {
-              "type": "https://errors.notes.example/VALIDATION_ERROR",
-              "title": "Validation failed",
-              "status": 422,
-              "detail": {
-                "$type": "string"
-              },
-              "instance": "/notes",
-              "code": "VALIDATION_ERROR",
-              "retryable": false,
-              "errors": [
-                {
-                  "in": "query",
-                  "pointer": "cursor",
-                  "issue": "format"
-                }
-              ]
-            }
-          }
-        }
-      ]
-    },
-    {
-      "id": "NOTE-035",
-      "title": "Empty collection is an empty page",
-      "phase": 3,
-      "derivedFrom": [
-        "profile SER-7",
+        "SPEC §13",
         "profile PAGE-2"
       ],
       "steps": [
+        {
+          "http": {
+            "method": "POST",
+            "path": "/notes",
+            "headers": {
+              "Idempotency-Key": "{{$uuid:k01}}"
+            },
+            "body": {
+              "title": "N01"
+            }
+          },
+          "expect": {
+            "status": 201
+          },
+          "capture": {
+            "n01": "body.id"
+          }
+        },
+        {
+          "http": {
+            "method": "POST",
+            "path": "/notes",
+            "headers": {
+              "Idempotency-Key": "{{$uuid:k02}}"
+            },
+            "body": {
+              "title": "N02"
+            }
+          },
+          "expect": {
+            "status": 201
+          },
+          "capture": {
+            "n02": "body.id"
+          }
+        },
+        {
+          "http": {
+            "method": "POST",
+            "path": "/notes",
+            "headers": {
+              "Idempotency-Key": "{{$uuid:k03}}"
+            },
+            "body": {
+              "title": "N03"
+            }
+          },
+          "expect": {
+            "status": 201
+          },
+          "capture": {
+            "n03": "body.id"
+          }
+        },
+        {
+          "http": {
+            "method": "POST",
+            "path": "/notes",
+            "headers": {
+              "Idempotency-Key": "{{$uuid:k04}}"
+            },
+            "body": {
+              "title": "N04"
+            }
+          },
+          "expect": {
+            "status": 201
+          },
+          "capture": {
+            "n04": "body.id"
+          }
+        },
+        {
+          "http": {
+            "method": "POST",
+            "path": "/notes",
+            "headers": {
+              "Idempotency-Key": "{{$uuid:k05}}"
+            },
+            "body": {
+              "title": "N05"
+            }
+          },
+          "expect": {
+            "status": 201
+          },
+          "capture": {
+            "n05": "body.id"
+          }
+        },
+        {
+          "http": {
+            "method": "POST",
+            "path": "/notes",
+            "headers": {
+              "Idempotency-Key": "{{$uuid:k06}}"
+            },
+            "body": {
+              "title": "N06"
+            }
+          },
+          "expect": {
+            "status": 201
+          },
+          "capture": {
+            "n06": "body.id"
+          }
+        },
+        {
+          "http": {
+            "method": "POST",
+            "path": "/notes",
+            "headers": {
+              "Idempotency-Key": "{{$uuid:k07}}"
+            },
+            "body": {
+              "title": "N07"
+            }
+          },
+          "expect": {
+            "status": 201
+          },
+          "capture": {
+            "n07": "body.id"
+          }
+        },
+        {
+          "http": {
+            "method": "POST",
+            "path": "/notes",
+            "headers": {
+              "Idempotency-Key": "{{$uuid:k08}}"
+            },
+            "body": {
+              "title": "N08"
+            }
+          },
+          "expect": {
+            "status": 201
+          },
+          "capture": {
+            "n08": "body.id"
+          }
+        },
+        {
+          "http": {
+            "method": "POST",
+            "path": "/notes",
+            "headers": {
+              "Idempotency-Key": "{{$uuid:k09}}"
+            },
+            "body": {
+              "title": "N09"
+            }
+          },
+          "expect": {
+            "status": 201
+          },
+          "capture": {
+            "n09": "body.id"
+          }
+        },
+        {
+          "http": {
+            "method": "POST",
+            "path": "/notes",
+            "headers": {
+              "Idempotency-Key": "{{$uuid:k10}}"
+            },
+            "body": {
+              "title": "N10"
+            }
+          },
+          "expect": {
+            "status": 201
+          },
+          "capture": {
+            "n10": "body.id"
+          }
+        },
+        {
+          "http": {
+            "method": "POST",
+            "path": "/notes",
+            "headers": {
+              "Idempotency-Key": "{{$uuid:k11}}"
+            },
+            "body": {
+              "title": "N11"
+            }
+          },
+          "expect": {
+            "status": 201
+          },
+          "capture": {
+            "n11": "body.id"
+          }
+        },
+        {
+          "http": {
+            "method": "POST",
+            "path": "/notes",
+            "headers": {
+              "Idempotency-Key": "{{$uuid:k12}}"
+            },
+            "body": {
+              "title": "N12"
+            }
+          },
+          "expect": {
+            "status": 201
+          },
+          "capture": {
+            "n12": "body.id"
+          }
+        },
+        {
+          "http": {
+            "method": "POST",
+            "path": "/notes",
+            "headers": {
+              "Idempotency-Key": "{{$uuid:k13}}"
+            },
+            "body": {
+              "title": "N13"
+            }
+          },
+          "expect": {
+            "status": 201
+          },
+          "capture": {
+            "n13": "body.id"
+          }
+        },
+        {
+          "http": {
+            "method": "POST",
+            "path": "/notes",
+            "headers": {
+              "Idempotency-Key": "{{$uuid:k14}}"
+            },
+            "body": {
+              "title": "N14"
+            }
+          },
+          "expect": {
+            "status": 201
+          },
+          "capture": {
+            "n14": "body.id"
+          }
+        },
+        {
+          "http": {
+            "method": "POST",
+            "path": "/notes",
+            "headers": {
+              "Idempotency-Key": "{{$uuid:k15}}"
+            },
+            "body": {
+              "title": "N15"
+            }
+          },
+          "expect": {
+            "status": 201
+          },
+          "capture": {
+            "n15": "body.id"
+          }
+        },
+        {
+          "http": {
+            "method": "POST",
+            "path": "/notes",
+            "headers": {
+              "Idempotency-Key": "{{$uuid:k16}}"
+            },
+            "body": {
+              "title": "N16"
+            }
+          },
+          "expect": {
+            "status": 201
+          },
+          "capture": {
+            "n16": "body.id"
+          }
+        },
+        {
+          "http": {
+            "method": "POST",
+            "path": "/notes",
+            "headers": {
+              "Idempotency-Key": "{{$uuid:k17}}"
+            },
+            "body": {
+              "title": "N17"
+            }
+          },
+          "expect": {
+            "status": 201
+          },
+          "capture": {
+            "n17": "body.id"
+          }
+        },
+        {
+          "http": {
+            "method": "POST",
+            "path": "/notes",
+            "headers": {
+              "Idempotency-Key": "{{$uuid:k18}}"
+            },
+            "body": {
+              "title": "N18"
+            }
+          },
+          "expect": {
+            "status": 201
+          },
+          "capture": {
+            "n18": "body.id"
+          }
+        },
+        {
+          "http": {
+            "method": "POST",
+            "path": "/notes",
+            "headers": {
+              "Idempotency-Key": "{{$uuid:k19}}"
+            },
+            "body": {
+              "title": "N19"
+            }
+          },
+          "expect": {
+            "status": 201
+          },
+          "capture": {
+            "n19": "body.id"
+          }
+        },
+        {
+          "http": {
+            "method": "POST",
+            "path": "/notes",
+            "headers": {
+              "Idempotency-Key": "{{$uuid:k20}}"
+            },
+            "body": {
+              "title": "N20"
+            }
+          },
+          "expect": {
+            "status": 201
+          },
+          "capture": {
+            "n20": "body.id"
+          }
+        },
+        {
+          "http": {
+            "method": "POST",
+            "path": "/notes",
+            "headers": {
+              "Idempotency-Key": "{{$uuid:k21}}"
+            },
+            "body": {
+              "title": "N21"
+            }
+          },
+          "expect": {
+            "status": 201
+          },
+          "capture": {
+            "n21": "body.id"
+          }
+        },
         {
           "http": {
             "method": "GET",
@@ -482,146 +629,13 @@
           "expect": {
             "status": 200,
             "headers": {
-              "content-type": "application/json",
-              "etag": {
-                "$absent": true
-              },
-              "idempotent-replay": {
-                "$absent": true
-              }
-            },
-            "body": {
-              "data": [],
-              "pagination": {
-                "next_cursor": null,
-                "has_more": false
-              }
-            }
-          }
-        }
-      ]
-    },
-    {
-      "id": "NOTE-036",
-      "title": "A page that ends exactly at the last note has no next cursor",
-      "phase": 3,
-      "covers": [
-        "inv:V3"
-      ],
-      "derivedFrom": [
-        "profile PAGE-2"
-      ],
-      "steps": [
-        {
-          "http": {
-            "method": "POST",
-            "path": "/notes",
-            "headers": {
-              "Idempotency-Key": "{{$uuid:ka}}"
-            },
-            "body": {
-              "title": "A"
-            }
-          },
-          "expect": {
-            "status": 201,
-            "headers": {
-              "content-type": "application/json",
-              "location": {
-                "$regex": "^/notes/[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
-              },
-              "etag": "\"v1\"",
-              "idempotent-replay": {
-                "$absent": true
-              }
-            },
-            "body": {
-              "id": {
-                "$type": "uuidv7"
-              },
-              "title": "A",
-              "body": "",
-              "status": "draft",
-              "version": 1,
-              "created_at": {
-                "$type": "datetime"
-              },
-              "updated_at": {
-                "$type": "datetime"
-              }
-            }
-          },
-          "capture": {
-            "a": "body.id"
-          }
-        },
-        {
-          "http": {
-            "method": "POST",
-            "path": "/notes",
-            "headers": {
-              "Idempotency-Key": "{{$uuid:kb}}"
-            },
-            "body": {
-              "title": "B"
-            }
-          },
-          "expect": {
-            "status": 201,
-            "headers": {
-              "content-type": "application/json",
-              "location": {
-                "$regex": "^/notes/[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
-              },
-              "etag": "\"v1\"",
-              "idempotent-replay": {
-                "$absent": true
-              }
-            },
-            "body": {
-              "id": {
-                "$type": "uuidv7"
-              },
-              "title": "B",
-              "body": "",
-              "status": "draft",
-              "version": 1,
-              "created_at": {
-                "$type": "datetime"
-              },
-              "updated_at": {
-                "$type": "datetime"
-              }
-            }
-          },
-          "capture": {
-            "b": "body.id"
-          }
-        },
-        {
-          "http": {
-            "method": "GET",
-            "path": "/notes",
-            "query": {
-              "limit": 2
-            }
-          },
-          "expect": {
-            "status": 200,
-            "headers": {
-              "content-type": "application/json",
-              "etag": {
-                "$absent": true
-              },
-              "idempotent-replay": {
-                "$absent": true
-              }
+              "content-type": "application/json"
             },
             "body": {
               "data": [
                 {
-                  "id": "{{b}}",
-                  "title": "B",
+                  "id": "{{n21}}",
+                  "title": "N21",
                   "body": "",
                   "status": "draft",
                   "version": 1,
@@ -633,8 +647,283 @@
                   }
                 },
                 {
-                  "id": "{{a}}",
-                  "title": "A",
+                  "id": "{{n20}}",
+                  "title": "N20",
+                  "body": "",
+                  "status": "draft",
+                  "version": 1,
+                  "created_at": {
+                    "$type": "datetime"
+                  },
+                  "updated_at": {
+                    "$type": "datetime"
+                  }
+                },
+                {
+                  "id": "{{n19}}",
+                  "title": "N19",
+                  "body": "",
+                  "status": "draft",
+                  "version": 1,
+                  "created_at": {
+                    "$type": "datetime"
+                  },
+                  "updated_at": {
+                    "$type": "datetime"
+                  }
+                },
+                {
+                  "id": "{{n18}}",
+                  "title": "N18",
+                  "body": "",
+                  "status": "draft",
+                  "version": 1,
+                  "created_at": {
+                    "$type": "datetime"
+                  },
+                  "updated_at": {
+                    "$type": "datetime"
+                  }
+                },
+                {
+                  "id": "{{n17}}",
+                  "title": "N17",
+                  "body": "",
+                  "status": "draft",
+                  "version": 1,
+                  "created_at": {
+                    "$type": "datetime"
+                  },
+                  "updated_at": {
+                    "$type": "datetime"
+                  }
+                },
+                {
+                  "id": "{{n16}}",
+                  "title": "N16",
+                  "body": "",
+                  "status": "draft",
+                  "version": 1,
+                  "created_at": {
+                    "$type": "datetime"
+                  },
+                  "updated_at": {
+                    "$type": "datetime"
+                  }
+                },
+                {
+                  "id": "{{n15}}",
+                  "title": "N15",
+                  "body": "",
+                  "status": "draft",
+                  "version": 1,
+                  "created_at": {
+                    "$type": "datetime"
+                  },
+                  "updated_at": {
+                    "$type": "datetime"
+                  }
+                },
+                {
+                  "id": "{{n14}}",
+                  "title": "N14",
+                  "body": "",
+                  "status": "draft",
+                  "version": 1,
+                  "created_at": {
+                    "$type": "datetime"
+                  },
+                  "updated_at": {
+                    "$type": "datetime"
+                  }
+                },
+                {
+                  "id": "{{n13}}",
+                  "title": "N13",
+                  "body": "",
+                  "status": "draft",
+                  "version": 1,
+                  "created_at": {
+                    "$type": "datetime"
+                  },
+                  "updated_at": {
+                    "$type": "datetime"
+                  }
+                },
+                {
+                  "id": "{{n12}}",
+                  "title": "N12",
+                  "body": "",
+                  "status": "draft",
+                  "version": 1,
+                  "created_at": {
+                    "$type": "datetime"
+                  },
+                  "updated_at": {
+                    "$type": "datetime"
+                  }
+                },
+                {
+                  "id": "{{n11}}",
+                  "title": "N11",
+                  "body": "",
+                  "status": "draft",
+                  "version": 1,
+                  "created_at": {
+                    "$type": "datetime"
+                  },
+                  "updated_at": {
+                    "$type": "datetime"
+                  }
+                },
+                {
+                  "id": "{{n10}}",
+                  "title": "N10",
+                  "body": "",
+                  "status": "draft",
+                  "version": 1,
+                  "created_at": {
+                    "$type": "datetime"
+                  },
+                  "updated_at": {
+                    "$type": "datetime"
+                  }
+                },
+                {
+                  "id": "{{n09}}",
+                  "title": "N09",
+                  "body": "",
+                  "status": "draft",
+                  "version": 1,
+                  "created_at": {
+                    "$type": "datetime"
+                  },
+                  "updated_at": {
+                    "$type": "datetime"
+                  }
+                },
+                {
+                  "id": "{{n08}}",
+                  "title": "N08",
+                  "body": "",
+                  "status": "draft",
+                  "version": 1,
+                  "created_at": {
+                    "$type": "datetime"
+                  },
+                  "updated_at": {
+                    "$type": "datetime"
+                  }
+                },
+                {
+                  "id": "{{n07}}",
+                  "title": "N07",
+                  "body": "",
+                  "status": "draft",
+                  "version": 1,
+                  "created_at": {
+                    "$type": "datetime"
+                  },
+                  "updated_at": {
+                    "$type": "datetime"
+                  }
+                },
+                {
+                  "id": "{{n06}}",
+                  "title": "N06",
+                  "body": "",
+                  "status": "draft",
+                  "version": 1,
+                  "created_at": {
+                    "$type": "datetime"
+                  },
+                  "updated_at": {
+                    "$type": "datetime"
+                  }
+                },
+                {
+                  "id": "{{n05}}",
+                  "title": "N05",
+                  "body": "",
+                  "status": "draft",
+                  "version": 1,
+                  "created_at": {
+                    "$type": "datetime"
+                  },
+                  "updated_at": {
+                    "$type": "datetime"
+                  }
+                },
+                {
+                  "id": "{{n04}}",
+                  "title": "N04",
+                  "body": "",
+                  "status": "draft",
+                  "version": 1,
+                  "created_at": {
+                    "$type": "datetime"
+                  },
+                  "updated_at": {
+                    "$type": "datetime"
+                  }
+                },
+                {
+                  "id": "{{n03}}",
+                  "title": "N03",
+                  "body": "",
+                  "status": "draft",
+                  "version": 1,
+                  "created_at": {
+                    "$type": "datetime"
+                  },
+                  "updated_at": {
+                    "$type": "datetime"
+                  }
+                },
+                {
+                  "id": "{{n02}}",
+                  "title": "N02",
+                  "body": "",
+                  "status": "draft",
+                  "version": 1,
+                  "created_at": {
+                    "$type": "datetime"
+                  },
+                  "updated_at": {
+                    "$type": "datetime"
+                  }
+                }
+              ],
+              "pagination": {
+                "next_cursor": {
+                  "$type": "string"
+                },
+                "has_more": true
+              }
+            }
+          },
+          "capture": {
+            "cur": "body.pagination.next_cursor"
+          }
+        },
+        {
+          "http": {
+            "method": "GET",
+            "path": "/notes",
+            "query": {
+              "cursor": "{{cur}}"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body": {
+              "data": [
+                {
+                  "id": "{{n01}}",
+                  "title": "N01",
                   "body": "",
                   "status": "draft",
                   "version": 1,

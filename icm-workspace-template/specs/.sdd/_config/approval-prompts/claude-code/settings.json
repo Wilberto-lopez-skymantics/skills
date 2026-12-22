@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "ask": [
+      "Bash(*sdd.cjs*freeze *)",
+      "Bash(*sdd.cjs*transition --completed 02*)",
+      "PowerShell(*sdd.cjs*freeze *)",
+      "PowerShell(*sdd.cjs*transition --completed 02*)"
+    ]
+  }
+}
