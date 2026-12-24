@@ -44,6 +44,17 @@ specs/fixtures/
 └── ui/*.spec.ts         browser projects only: black-box Playwright specs (profile UI-3)
 ```
 
+A freeze locks the frozen folders whole, and whoever builds from the frozen set reads all of it. A file there that no tool reads is part of the spec to a builder while no check and no case covers what it says: a file an earlier pipeline left, a note, a copy kept beside the original. `sdd.cjs check` names each one, in every mode (`--spec` and `--contracts` included), as a warning, and the freeze page lists them under `Locked without being read`. What counts as read:
+
+| Folder | Read for where it lies | Read because something names it |
+|---|---|---|
+| `specs/contracts/` | `manifest.json` and the files `manifest.artifacts` names | nothing: only the manifest declares a contract (a spec-only author is given every file of this folder) |
+| `specs/fixtures/` | `oracle.config.json`, `cases/**/*.json`, everything under `seed/` and `adapters/`; everything under `ui/` where the project has the `browser` interface | a file or folder that a command names by its path from the project root (`specs/fixtures/hooks/reset.cjs`, `specs/fixtures/inputs/*.csv` for the folder): a string of `oracle.config.json`, or the `run` step of a case |
+| `specs/wireframes/` | where the project has the `browser` interface: `<name>.html`, `<name>.aria.json`, `<name>.capture.json` directly in the folder | the setup module a capture record names (also where it lies among the fixtures); a file a wireframe refers to by its path from the folder (a style sheet, an image) |
+| `specs/spec/` | every `*.md` (a module) | what the next paragraph says |
+
+The last three folders share the rest. A file there is read when a command names it as the row of `specs/fixtures/` says, when `SPEC.md`, a module or `DESIGN.md` names it by its path from `specs/` (`spec/img/flow.png`, `fixtures/samples/import.csv`; a file of `specs/spec/` also by its path from that folder, as a module beside it writes it), and when a script that is read requires or imports it (`require('./login')` in a setup module). Without the `browser` interface nothing in `specs/wireframes/` or `specs/fixtures/ui/` is read, whatever names it: no build is compared with a screen there. Git's own files (`.gitkeep`, `.keep`, `.gitignore`, `.gitattributes`) are left out. The rule reads names, not behavior: a file under a name the tools read is read as this pipeline's own, whoever wrote it, and a path in a command counts whether or not the command opens the file. In a proof build the lines say that the main workspace settles the file: the frozen set there is a copy.
+
 Every report the oracle writes (`specs/logs/oracle/*.json`; for `record`, its cases file; for `demo --keep`, the transcript) leaves one line in `specs/logs/activity.jsonl`: the command, what it ran on, how many cases, how many of them not green, how long the command had run. `sdd.cjs metrics` adds the lines up per stage, and each transition keeps the sums of its stage. For the reader: no gate reads the file, and a line that cannot be written fails nothing.
 
 ## Configuration (`oracle.config.json`)

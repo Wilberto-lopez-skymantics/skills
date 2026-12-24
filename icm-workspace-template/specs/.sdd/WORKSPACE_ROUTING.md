@@ -16,7 +16,7 @@
 | L2 Equivalence-verified (`manifest.equivalenceTarget: 2`, on the user's request) | L1 + `oracle.cjs diff` between two independently built implementations reports zero divergences |
 
 **Tools** (Node.js ≥ 18, zero dependencies):
-- `node specs/.sdd/scripts/sdd.cjs status | check [--contracts | --spec] | readiness | approvals [--install] | agenda [--write | --answers [<file>]] | metrics | proof-facts | spec-outline | dashboard | preview [--open] | freeze | verify | transition [--approved-by] [--release] | export [--update] | export --predictor | import --predictor [--author] | upgrade --from`
+- `node specs/.sdd/scripts/sdd.cjs status | check [--contracts | --spec] | readiness | approvals [--install] | agenda [--write | --answers [<file>]] | metrics | proof-facts | spec-outline | dashboard | preview [--open] | freeze | verify | transition [--approved-by] [--release] | export [--update] | export --predictor | import --predictor [--author] | upgrade --from [--restart 01b | 01]`
 - `node specs/.sdd/scripts/oracle.cjs run | mechanical | repeat | unnoticed | diff | diff-ui --reference | diff-ui --b | diff-expect | strip-expect | gen-profile-cases | gen-probes | record | reset | env`
 - `node specs/.sdd/scripts/ui-capture.cjs --url … --name …` (Stage 03: each screen state of the prototype as a wireframe and its captured state, the reference a build is compared with; needs Playwright) · `ui-specgen.cjs` (Stage 04: one UI smoke spec per captured screen state, reaching it as it was captured)
 
@@ -50,6 +50,8 @@ Unsure between Class 0 and 1 → Class 1.
 - `specs/SPEC.md` (+ `specs/spec/**` modules, each linked from SPEC.md), `specs/DESIGN.md`, `specs/CODING_STANDARDS.md` (if used), `specs/contracts/**`, `specs/fixtures/**`, `specs/wireframes/**`
 - the pipeline itself: `specs/.sdd/**` except `_config/sdd-state.json` — pinned as **one** entry (`pipeline: { version, hash }`, the version from this file's header), not file by file; `verify` reports an upgrade as one line: `pipeline 2026.10.20-v3.4 → 2026.10.21-v3.5`
 
+The folders are locked whole, and a builder reads all of them. ∀ file there that no tool reads and nothing names (an earlier pipeline's, a note, a copy) → `sdd.cjs check` names it, in every mode, and the freeze page lists it: declared, moved to where it is read, or out of these folders before the freeze (`_config/references/oracle-standard.md` §Files: what counts as read).
+
 Working files outside the lock: `DECISION_LOG.md`, `GAPS.md`, `IMPLEMENTATION_PHASES.md` (only checkboxes change after freeze), `logs/**` (incl. `01-interview.md`, `01b-inventory/`, `02-prototype.md`, `03-swarm.md`, `03-rulings.md`, `03-decisions.md`, `demo/`: the demo of an API or a CLI, one kept transcript per version), `changes/**` (incl. `changes/demo/**` the requests of a demo, `changes/oracle/**` scratch cases and tools), `backprop-log.md`, `phase-integrity-check.md`, `dev-swarm-reconciliation.md`, `vat-checklist.md`, `VAT_REPORT.md`, `EQUIVALENCE_REPORT.md`.
 
 After the freeze, a frozen file changes through exactly two doors, both ending in a user-approved `sdd.cjs freeze`:
@@ -58,7 +60,7 @@ After the freeze, a frozen file changes through exactly two doors, both ending i
 
 Every freeze is of a page. `sdd.cjs preview` writes `specs/logs/freeze-preview.html`: what the freeze locks, in the user's terms (every operation with its outcomes in words, the rules, the screens, what may differ between two builds, the deferred gaps), and what was added, changed or removed since the last lock. `freeze` refuses unless that page is of the exact content it locks, and keeps it as `specs/logs/freeze-v<N>.html`. The lock holds the record the next comparison reads (`summary`, outside its hash; a proof build's copy of the lock does not carry it).
 
-A template upgrade (`sdd.cjs upgrade --from <template-root>`) moves only the pipeline pin: the lock then differs by that one line and the re-freeze — still the user's approval, nothing in the spec moved, and the page of `sdd.cjs preview` says so — is `sdd.cjs freeze --reason "upgrade: <version>" --approved-by "<user>"`.
+A template upgrade (`sdd.cjs upgrade --from <template-root>`) moves only the pipeline pin: the lock then differs by that one line and the re-freeze — still the user's approval, nothing in the spec moved, and the page of `sdd.cjs preview` says so — is `sdd.cjs freeze --reason "upgrade: <version>" --approved-by "<user>"`. A project whose pipeline kept no tools and no lock (before v3.0) and whose state says Stage 04 or later has nothing a lock could stand on: `upgrade` refuses until `--restart 01b` (working code: adoption) or `--restart 01` (none: the earlier spec is the brief) says where it starts again.
 
 `sdd.cjs verify` detects every other change. Every gate from Stage 04 on refuses while the lock is broken, so no build can be graded against an unapproved spec.
 

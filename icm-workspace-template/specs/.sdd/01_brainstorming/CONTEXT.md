@@ -7,7 +7,7 @@ Turn an idea → the smallest slice worth seeing working, described just enough 
 **Budget:** 12 questions per slice (`manifest.budgets.interviewQuestions`; `sdd.cjs readiness` shows the count). A first slice usually needs 6–10, then the brief.
 
 ## Inputs
-- Layer 4 (working): user request or brief — including an existing specification in any format (a PRD, a design document, a `SPEC.md` from an earlier pipeline version) for a product with **no working code**; existing `specs/` on iterations (start from the `deferred` rows of `specs/GAPS.md`). Code exists → Stage 01b instead.
+- Layer 4 (working): user request or brief — including an existing specification in any format (a PRD, a design document, a `SPEC.md` from an earlier pipeline version) for a product with **no working code** (a project of a pipeline that kept no tools and no lock arrives here by `sdd.cjs upgrade --restart 01`, `specs/logs/upgrade-<version>.md` lists what it brings, and `sdd.cjs check --spec` names each file of it in the frozen folders that this pipeline reads nowhere); existing `specs/` on iterations (start from the `deferred` rows of `specs/GAPS.md`). Code exists → Stage 01b instead.
 - Layer 3 (reference): `../_config/spec-template.md` (section numbers; only the draft sections are filled here), `../_config/decision-log-template.md`, `../_config/interview-template.md`, `../_config/gaps-template.md`
 - Layer 3 (reference): `../_config/references/completeness-checklist.md` §Project Type Classification (the type only; the rest is Stage 03)
 - Layer 3 (reference): `../_config/references/extraction-closure.md` §Core-flow closure (the Stage 01 gate; the four full dimensions run in Stage 03)

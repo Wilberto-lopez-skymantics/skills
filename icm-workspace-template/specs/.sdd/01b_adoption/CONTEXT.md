@@ -10,6 +10,7 @@ Bring working code with no spec under SDD. The running system is already the pro
 - The project has working code and no spec in this pipeline's form — none at all, a document in another format (PRD, design document, wiki), or a `SPEC.md` from an earlier pipeline version without a lock; the user wants it under SDD, or wants to rewrite it equivalently. (Working code **and** a lock from this pipeline → upgrade the pipeline files in place; the state and artifacts carry over. No code, only a document → Stage 01 with the document as the brief.)
 - The user says "adopt", "onboard", or "reverse-engineer the spec".
 - Stage 00 `--resume 01b`: the inventory of an adopted project must be redone.
+- `sdd.cjs upgrade --restart 01b` set the state to this stage: the project ran on a pipeline that kept no tools and no lock (v1, v2) and has working code. Everything that pipeline wrote (`SPEC.md`, decision log, contracts, cases, wireframes) is the existing specification of §Inputs; `specs/logs/upgrade-<version>.md` lists what is there, and `sdd.cjs check --spec` names each file of it in the frozen folders that this pipeline reads nowhere (declared, replaced or out of those folders before the Stage 04 freeze).
 
 ## Inputs
 - Layer 4 (working): the codebase (source, config, package manifests), its tests, docs, git history; a runnable instance (the Run line)

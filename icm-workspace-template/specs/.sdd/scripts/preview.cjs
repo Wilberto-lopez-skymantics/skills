@@ -288,7 +288,8 @@ tr.gone td{color:var(--muted)}td.st{font-family:ui-monospace,SFMono-Regular,Menl
  *   title, pipeline, writtenAt, frozen (the hash a freeze of this content gets), next (the lock version it gets),
  *   base: { version, hash, frozenAt, reason, recorded } | null (first freeze), unchanged (nothing to freeze),
  *   record, diff, operations, invariants, deferredRows, openGaps, screens, uiSpecs, suites,
- *   coverage, checkWarnings, exemptions, unnoticed, decisions, gates, files: { pipeline, modified, added, removed }
+ *   coverage, checkWarnings, unread (files of the frozen set that nothing reads), exemptions, unnoticed, decisions,
+ *   gates, files: { pipeline, modified, added, removed }
  * }
  */
 function render(page) {
@@ -464,6 +465,11 @@ function render(page) {
     + `${page.coverage ? `<dt>Coverage</dt><dd>${esc(page.coverage.replace(/^coverage:\s*/, ''))}</dd>` : ''}<dt>Check</dt><dd>sdd.cjs check passes${page.checkWarnings ? `, ${plural(page.checkWarnings, 'warning')}` : ''}</dd>${uiRows.length ? `<dt>UI tests</dt><dd><ul class="plain small">${uiRows.join('')}</ul></dd>` : ''}</dl>`
     + `${suiteBlocks ? `<h3>The cases written from the spec</h3>${suiteBlocks}` : ''}</section>`;
 
+  // ----- what the freeze would lock without anything reading it -----
+  const loose = page.unread || [];
+  const one = loose.length === 1;
+  const unread = loose.length ? `<section class="card"><h2>Locked without being read</h2><p class="note" style="margin:0 0 8px"><span class="bad">${plural(loose.length, 'file')} in the folders this freeze locks ${one ? 'is' : 'are'} read by no tool.</span> Whoever builds from the frozen set reads ${one ? 'it' : 'them'} as part of the spec, and no check and no case covers what ${one ? 'it says' : 'they say'}. <code>node specs/.sdd/scripts/sdd.cjs check</code> says where each belongs; one that belongs nowhere is taken out of these folders before the freeze.</p><ul class="cols mono">${loose.map(x => `<li>${esc(x)}</li>`).join('')}</ul></section>` : '';
+
   // ----- the exit gates of Stage 04, when that is the stage -----
   const gates = page.gates ? `<section class="card"><h2>Before the freeze</h2><p class="note" style="margin:0 0 8px">What Stage 04 asks for besides the lock this freeze writes.</p><ul class="gates">${page.gates.map(g => `<li class="${g.ok ? 'ok' : 'bad'}"><span class="mark">${g.ok ? '✓' : '✗'}</span><div>${PG.fold(g.label)}</div></li>`).join('')}</ul></section>` : '';
 
@@ -481,13 +487,14 @@ ${PG.CSS}${EXTRA_CSS}
 <header><h1>${esc(page.title)}: what this freeze locks</h1><div class="meta">Freeze preview · ${esc(kind)} · pipeline ${esc(page.pipeline)} · written ${when(page.writtenAt)} · of the frozen set <code>${esc(String(page.frozen).slice(0, 12))}</code> · written again by <code>node specs/.sdd/scripts/sdd.cjs preview</code></div></header>
 ${FROZEN_MARK}
 <div class="grid">
-<section class="card"><h2>Before you approve</h2>${lead}<p class="small" style="margin:8px 0 0">${esc(totals)}</p></section>
+<section class="card"><h2>Before you approve</h2>${lead}<p class="small" style="margin:8px 0 0">${esc(totals)}</p>${loose.length ? `<p class="small" style="margin:6px 0 0"><span class="bad">${plural(loose.length, 'file')} would be locked without being read</span>: named further down, under that heading.</p>` : ''}</section>
 ${since}
 ${does}
 ${rules}${later}
 ${screens}
 ${may}
 ${checked}
+${unread}
 ${gates}
 ${files}
 </div></div></body></html>
@@ -501,8 +508,11 @@ function lines(page) {
   const outCount = Object.keys(page.record.outcomes).length;
   const domainCount = Object.keys(page.record.cases).length;
   const totals = `${plural(outCount, 'outcome')} across ${plural(page.operations.length, 'operation')} · ${plural(page.invariants.length, 'rule')} · ${plural(domainCount, 'case')} written from the spec, ${page.record.generated.length} derived, ${plural(page.record.probes.length, 'probe')}${page.screens.rows.length ? ` · ${plural(page.screens.rows.length, 'screen')}` : ''} · ${plural(page.deferredRows.length, 'deferred gap')}`;
-  if (!page.base) { out.push(`Freeze preview: first freeze, lock v${page.next} — ${page.title}`, `  ${totals}`); return out; }
-  if (page.unchanged) { out.push(`Freeze preview: nothing differs from lock v${page.base.version} — ${page.title}`, `  ${totals}`); return out; }
+  // Said whatever kind of freeze it is: the files it would lock that nothing reads.
+  const loose = page.unread || [];
+  const unread = loose.length ? [`  ⚠ ${plural(loose.length, 'file')} in the folders this freeze locks ${loose.length === 1 ? 'is' : 'are'} read by no tool: ${loose.slice(0, 6).join(', ')}${loose.length > 6 ? ', …' : ''} — whoever builds from the frozen set reads ${loose.length === 1 ? 'it' : 'them'} as part of the spec, and no check and no case covers what ${loose.length === 1 ? 'it says' : 'they say'} (\`sdd.cjs check\` says where each belongs)`] : [];
+  if (!page.base) { out.push(`Freeze preview: first freeze, lock v${page.next} — ${page.title}`, `  ${totals}`, ...unread); return out; }
+  if (page.unchanged) { out.push(`Freeze preview: nothing differs from lock v${page.base.version} — ${page.title}`, `  ${totals}`, ...unread); return out; }
   out.push(`Freeze preview: lock v${page.base.version} → v${page.next} — ${page.title}`, `  ${totals}`);
   out.push(`  since lock v${page.base.version} (${String(page.base.frozenAt || '').slice(0, 10) || 'no date'}${page.base.reason ? `, "${page.base.reason}"` : ''}):`);
   const c = counts(d);
@@ -522,6 +532,7 @@ function lines(page) {
   out.push(`    ${'files'.padEnd(11)}${files.length ? files.slice(0, 6).join(', ') + (files.length > 6 ? `, … (${files.length} in all)` : '') : 'none differs'}`);
   if (!d.recorded) out.push(`  lock v${page.base.version} was frozen by a pipeline that kept no record to compare with${d.outcomes ? ' beyond the declared outcomes' : ''}: this freeze keeps one`);
   const lone = unnamed(page);
+  out.push(...unread);
   if (lone.length) out.push(`  ⚠ ${plural(lone.length, 'changed or removed case')} named by no decision (specs/DECISION_LOG.md) and no change request (specs/changes/SCR-*.md)${d.recorded ? ` since lock v${page.base.version}` : ''}: ${lone.slice(0, 6).join(', ')}${lone.length > 6 ? ', …' : ''} — an existing case changes only by one of this iteration (Stage 04 Part A 10, Stage 00 §3)`);
   return out;
 }

@@ -34,8 +34,9 @@ const USAGE = `Usage:
   sdd.cjs status                         Current stage, lock, evidence, and the next stage's exit gates
   sdd.cjs check [--contracts | --spec]   Validate contracts (+ fixtures, coverage, phases unless --contracts);
                                          --spec: the SPEC.md draft only, before contracts exist (Stages 01–02:
-                                         placeholders and unfilled sections are reported, never errors)
-  sdd.cjs preview [--open]               Before a freeze: what it locks, in the user's terms, as one self-contained page
+                                         placeholders and unfilled sections are reported, never errors).
+                                         Every mode names a file of the frozen folders that nothing reads
+  sdd.cjs preview [--open]             Before a freeze: what it locks, in the user's terms, as one self-contained page
                                          (specs/logs/freeze-preview.html): every operation with its outcomes in words,
                                          the rules, the screens, what may differ, the deferred gaps, and what was added,
                                          changed or removed since the last lock. --open shows it in a browser
@@ -108,9 +109,13 @@ const USAGE = `Usage:
   sdd.cjs phases [--tick]                Stage 05: each phase against the latest oracle run on "default" (its cases,
                                          its tasks). --tick checks the tasks of every phase whose cases all pass
                                          (the run must be against the intact lock), so no task is checked by hand
-  sdd.cjs upgrade --from <template-root> Replace specs/.sdd with that template's copy (state file kept and mapped
+  sdd.cjs upgrade --from <template-root> [--restart 01b|01]
+                                         Replace specs/.sdd with that template's copy (state file kept and mapped
                                          from older stage names, legacy logs renamed, entry files regenerated) and
-                                         write specs/logs/upgrade-<version>.md
+                                         write specs/logs/upgrade-<version>.md. --restart: for a project whose
+                                         pipeline kept no tools and no lock (before v3.0) and whose state says
+                                         Stage 04 or later. It starts again: at 01b with working code (adoption),
+                                         at 01 without (the earlier spec is the brief)
   sdd.cjs dashboard [--out F] [--json] [--open]
                                          One self-contained HTML page with the pipeline and its state (stages, next
                                          action, gates, budgets, gaps, agenda, oracle, lock, history); default
@@ -816,6 +821,166 @@ function checkFixtures(p, ctx, r) {
   return { cfg, cases, uncovered };
 }
 
+// ========== Files of the frozen set that nothing reads ==========
+
+/** Git's own files: they hold no text a builder could take for the spec. */
+const GIT_FILES = new Set(['.gitkeep', '.keep', '.gitignore', '.gitattributes']);
+const UNREAD_SHOWN = 8;
+/** A script: its relative `require` and `import` name the modules it runs with. */
+const SCRIPT_FILE = /\.[cm]?[jt]sx?$/;
+const MODULE_ENDINGS = ['', '.cjs', '.js', '.mjs', '.ts', '.cts', '.mts', '.tsx', '.jsx', '.json'];
+
+/**
+ * The paths under a frozen folder that a command names, each a file or a folder: `specs/fixtures/hooks/reset.sh`,
+ * `specs/fixtures/inputs/`. A pattern (`specs/fixtures/inputs/*.csv`, `…/${NAME}.sql`) names the folder it lies in.
+ * A frozen folder itself names nothing: a command that reads all of specs/fixtures/ declares no file of it.
+ */
+function pathsNamed(texts) {
+  const out = new Set();
+  for (const t of texts) {
+    for (const m of String(t).replace(/\\/g, '/').matchAll(/specs\/(?:fixtures|wireframes|spec)\/[^\s"'`<>|;,()]*/g)) {
+      let tok = m[0];
+      const wild = tok.search(/[*?{$[]/);
+      if (wild >= 0) tok = tok.slice(0, tok.lastIndexOf('/', wild));
+      tok = tok.replace(/\/+$/, '');
+      if (tok.split('/').length > 2) out.add(tok);
+    }
+  }
+  return out;
+}
+
+/** The modules a script requires or imports beside itself, as project-relative paths: each with the endings a loader tries. */
+function modulesNamed(file, text) {
+  const out = [];
+  const dir = path.posix.dirname(file);
+  for (const m of text.matchAll(/(?:\brequire\s*\(\s*|\bfrom\s+|\bimport\s*\(\s*|\bimport\s+)(['"`])(\.{1,2}\/[^'"`\n]*)\1/g)) {
+    const at = path.posix.normalize(`${dir}/${m[2]}`).replace(/\/+$/, '');
+    for (const e of MODULE_ENDINGS) out.push(`${at}${e}`, ...(e ? [`${at}/index${e}`] : []));
+  }
+  return out;
+}
+
+/**
+ * The files of the frozen set that no tool reads and that nothing a tool reads names. A freeze locks the frozen
+ * folders whole and whoever builds from the frozen set reads all of it (a spec-only author is given every file of
+ * specs/contracts/): such a file is part of the spec to them, while no check and no case covers what it says.
+ * Read for where it lies:
+ *   specs/contracts/   manifest.json and the files it names in `artifacts`: nothing else declares a contract
+ *   specs/fixtures/    oracle.config.json, cases/**.json, seed/ and adapters/ whole, and ui/ whole where the project
+ *                      has the browser interface
+ *   specs/wireframes/  where the project has the browser interface: <name>.html, <name>.aria.json and
+ *                      <name>.capture.json directly in the folder
+ *   specs/spec/        every *.md (a module)
+ * Read because something that is read names it (not in specs/contracts/, and not a screen of a project without the
+ * browser interface): a command of the configuration or of a `run` step, by the path of the file or of a folder
+ * above it; SPEC.md, a module or DESIGN.md, by the path from specs/; the capture record of a screen, as its setup
+ * module; a wireframe, by the path from its folder (a style sheet); a script that is read, as a module it requires.
+ * SPEC.md, DESIGN.md and CODING_STANDARDS.md are read as they are. → [{ file, dir }], project-relative, sorted.
+ */
+function unreadFiles(p, interfaces) {
+  const browser = Array.isArray(interfaces) && interfaces.includes('browser');
+  const frozen = L.frozenFiles(p.root);
+  const json = f => { try { return L.readJson(path.join(p.root, f)); } catch { return null; } };
+  const text = f => readText(path.join(p.root, f)).replace(/\\/g, '/');
+  const manifest = json('specs/contracts/manifest.json');
+  const artifacts = L.isPlainObject(manifest) && L.isPlainObject(manifest.artifacts) ? Object.values(manifest.artifacts) : [];
+
+  const placed = f => {
+    const [, dir, rest] = /^specs\/([^/]+)\/(.+)$/.exec(f) || [];
+    if (dir === 'contracts') return rest === 'manifest.json' || artifacts.includes(rest);
+    if (dir === 'fixtures') return rest === 'oracle.config.json' || /^cases\/.+\.json$/.test(rest) || /^(?:seed|adapters)\//.test(rest) || (browser && rest.startsWith('ui/'));
+    if (dir === 'wireframes') return browser && !rest.includes('/') && (rest.endsWith('.html') || rest.endsWith(L.UI_REFERENCE_SUFFIX) || rest.endsWith('.capture.json'));
+    if (dir === 'spec') return rest.endsWith('.md');
+    return true;
+  };
+  const left = new Set(frozen.filter(f => !GIT_FILES.has(path.posix.basename(f)) && !placed(f)));
+  // Nothing names a file into these: the manifest alone declares a contract, and without the browser interface no build is compared with a screen.
+  const closed = f => f.startsWith('specs/contracts/') || (!browser && (f.startsWith('specs/wireframes/') || f.startsWith('specs/fixtures/ui/')));
+  const open = () => [...left].some(f => !closed(f));
+  const named = by => { for (const f of [...left]) if (!closed(f) && by(f)) left.delete(f); };
+
+  // What follows is read only where a file is left to account for: a project that keeps to the layout pays nothing.
+  if (open()) {
+    // A command: of the configuration (a hook, an adapter, a target) or of a `run` step, the one place a case names a file it runs with.
+    const strings = [];
+    const collect = v => { if (typeof v === 'string') strings.push(v); else if (Array.isArray(v)) v.forEach(collect); else if (L.isPlainObject(v)) Object.values(v).forEach(collect); };
+    collect(json('specs/fixtures/oracle.config.json'));
+    for (const f of frozen.filter(x => /^specs\/fixtures\/cases\/.+\.json$/.test(x))) {
+      const data = json(f);
+      for (const c of L.isPlainObject(data) && Array.isArray(data.cases) ? data.cases : []) {
+        for (const step of L.isPlainObject(c) && Array.isArray(c.steps) ? c.steps : []) if (L.isPlainObject(step) && step.run) collect(step.run);
+      }
+    }
+    const paths = [...pathsNamed(strings)];
+    named(f => paths.some(n => f === n || f.startsWith(`${n}/`)));
+  }
+  if (open()) {
+    // The spec: as SPEC.md and DESIGN.md link it (spec/img/flow.png, wireframes/tokens.css), or as a module beside it does (img/flow.png).
+    const spec = `${L.specText(p.root)}\n${readText(p.design)}`.replace(/\\/g, '/');
+    named(f => spec.includes(f.slice('specs/'.length)) || (f.startsWith('specs/spec/') && spec.includes(f.slice('specs/spec/'.length))));
+  }
+  if (browser && open()) {
+    const top = frozen.filter(f => /^specs\/wireframes\/[^/]+$/.test(f));
+    const setups = new Set();
+    for (const f of top.filter(x => x.endsWith('.capture.json'))) {
+      const rec = json(f);
+      if (L.isPlainObject(rec) && typeof rec.setup === 'string' && rec.setup) setups.add(L.rel(p.root, path.resolve(p.root, rec.setup)));
+    }
+    named(f => setups.has(f));
+    if ([...left].some(f => f.startsWith('specs/wireframes/'))) {
+      const pages = top.filter(x => x.endsWith('.html')).map(text);
+      named(f => f.startsWith('specs/wireframes/') && pages.some(t => t.includes(f.slice('specs/wireframes/'.length))));
+    }
+  }
+  if (open()) {
+    // A script that is read: the modules it requires, and theirs.
+    const queue = frozen.filter(f => SCRIPT_FILE.test(f) && !left.has(f));
+    while (queue.length && open()) {
+      const from = queue.pop();
+      for (const f of modulesNamed(from, text(from))) {
+        if (!left.has(f) || closed(f)) continue;
+        left.delete(f);
+        if (SCRIPT_FILE.test(f)) queue.push(f);
+      }
+    }
+  }
+  return [...left].sort().map(f => ({ file: f, dir: f.split('/').slice(0, 2).join('/') }));
+}
+
+/** One warning per frozen folder that holds such files: which, what is read there, and what to do with each. */
+function unreadFilesReport(p, interfaces, r) {
+  const unread = unreadFiles(p, interfaces);
+  const browser = Array.isArray(interfaces) && interfaces.includes('browser');
+  const of = dir => unread.filter(u => u.dir === dir).map(u => u.file.slice(dir.length + 1));
+  const names = list => `${list.slice(0, UNREAD_SHOWN).join(', ')}${list.length > UNREAD_SHOWN ? `, … (${list.length} in all)` : ''}`;
+  const count = list => (list.length === 1 ? '1 file' : `${list.length} files`);
+  const it = list => (list.length === 1 ? 'it' : 'them');
+  const each = list => (list.length === 1 ? 'it' : 'each');
+  // What makes such a file matter: it is locked and read as part of the spec, and nothing checks it.
+  const kept = (list, as) => `A freeze locks ${it(list)} and whoever builds from the frozen set reads ${it(list)} as ${as}, while no check and no case covers what ${list.length === 1 ? 'it says' : 'they say'}`;
+  const out = 'take it out of the frozen folders';
+  // In a proof build the frozen set is a copy: nothing of it is settled there.
+  const proof = isProof(readState(p));
+  const todo = what => (proof ? 'This workspace is a proof build and its frozen set is a copy: nothing is changed here, the main workspace settles it (Stage 00 there)' : what);
+  let list = of('specs/contracts');
+  if (list.length) {
+    r.warn(exists(p.manifest)
+      ? `specs/contracts/ holds ${count(list)} that the manifest does not declare: ${names(list)}. ${kept(list, list.length === 1 ? 'a contract' : 'contracts')} (a spec-only author is given every file of this folder). ${todo(`Declare ${each(list)} in manifest.artifacts under its key, or ${out}`)}`
+      : `specs/contracts/ holds ${count(list)} and no manifest.json to declare ${it(list)}: ${names(list)}. Contracts are written in Stage 03, against the accepted prototype, and a file that is there before is an input to that stage. ${todo(`Before the freeze, replace ${each(list)} by what the stage writes and declare it in the manifest, or ${out}`)}`);
+  }
+  list = of('specs/fixtures');
+  if (list.length) r.warn(`specs/fixtures/ holds ${count(list)} that nothing reads: ${names(list)}. The oracle reads oracle.config.json, cases/*.json, seed/ and adapters/${browser ? ', ui/' : ' (ui/ only where the project has the browser interface)'}, and a file or folder that a command of the configuration or of a case names by its path. ${kept(list, 'part of the spec')}. ${todo(`Move ${each(list)} to where it is read, name it in the command that uses it, or ${out}`)}`);
+  list = of('specs/wireframes');
+  if (list.length) {
+    r.warn(browser
+      ? `specs/wireframes/ holds ${count(list)} that nothing reads: ${names(list)}. The tools read <name>.html, <name>.aria.json and <name>.capture.json directly in the folder, the setup module a capture record names, and a file a wireframe or DESIGN.md names by its path. ${kept(list, 'part of the spec')}. ${todo(`Put ${each(list)} where it is read, or ${out}`)}`
+      : `specs/wireframes/ holds ${count(list)} and the project has no browser interface: ${names(list)}. No build is compared with a wireframe there. ${kept(list, 'part of the spec')}. ${todo(`If the project has screens, its type and manifest.interfaces say so; if not, ${out}`)}`);
+  }
+  list = of('specs/spec');
+  if (list.length) r.warn(`specs/spec/ holds ${count(list)} that ${list.length === 1 ? 'is' : 'are'} no module (*.md) and that neither the spec text nor DESIGN.md names: ${names(list)}. ${kept(list, 'part of the spec')}. ${todo(`Name ${each(list)} where the spec uses it, or ${out}`)}`);
+  return unread;
+}
+
 // ========== Citations: every derivedFrom entry names something that exists ==========
 
 /** What a case may cite beyond the parsed contracts in ctx: section numbers per spec file, profile rules, decision rows, contract text. */
@@ -1015,15 +1180,23 @@ function runCheck(p, { contractsOnly, specOnly, info }) {
   decisionDriftReport(p, r);
   decisionSupersessionReport(p, r);
   answersReport(p, r);
+  // The interfaces a manifest declares; before there is one, those of the project type the state names (none where neither can be read).
+  const interfaces = ctx => {
+    if (ctx.manifest) return ctx.manifest.interfaces;
+    try { return (info || projectInfo(p, readState(p))).interfaces; } catch { return []; }
+  };
   if (specOnly) {
     // Draft mode: no contracts yet (Stages 01–02). The project type comes from the state file, not a manifest.
     const ctx = { ops: [], errorCodes: new Map(), machines: [], transitions: new Map(), commands: [], manifest: null, typeDef: (info && info.typeDef) || null, matrix: null, draft: true };
     if (!exists(p.spec)) r.error('missing specs/SPEC.md');
     else checkSpecText(p, ctx, r);
+    // In a draft too: what an adopted project or an earlier pipeline left in the frozen folders is there from the first stage on.
+    unreadFilesReport(p, interfaces(ctx), r);
     return { r, ctx };
   }
   const ctx = checkContracts(p, r);
   if (!contractsOnly) checkFixtures(p, ctx, r);
+  unreadFilesReport(p, interfaces(ctx), r);
   return { r, ctx };
 }
 
@@ -1034,7 +1207,7 @@ function readState(p) {
     try { return L.readJson(p.state); } catch { /* fall through to template */ }
   }
   const tpl = path.join(p.config, 'sdd-state.json.template');
-  return exists(tpl) ? L.readJson(tpl) : { lastCompletedStep: 0, stepName: 'Project Initialization', projectType: '' };
+  return exists(tpl) ? L.readJson(tpl) : { lastCompletedStep: 0, stepName: STEP_ZERO, projectType: '' };
 }
 
 function projectInfo(p, state) {
@@ -2395,10 +2568,15 @@ function cmdCheck(p, args) {
   return r.errors.length ? 1 : 0;
 }
 
-/** The stages left before the freeze, in plain words, with the next action that is the user's. */
-function specPath(info) {
+/**
+ * The stages left before the freeze, in plain words, with the next action that is the user's. `adoption`: the stage
+ * ahead is 01b (the state says so after Stage 00 --resume 01b, or after `upgrade --restart 01b`), which stands where 01 does.
+ */
+function specPath(info, adoption) {
   return [
-    ['01', 'interview → slice brief: spec draft, decisions, gap register', 'answer the interview, one question per message, then OK the slice brief'],
+    adoption
+      ? ['01b', 'inventory of what the code does today → draft spec, decisions, gap register with the slicing plan', 'confirm the scan parameters, answer what the code cannot show (one question per message), then OK the draft']
+      : ['01', 'interview → slice brief: spec draft, decisions, gap register', 'answer the interview, one question per message, then OK the slice brief'],
     ['02', 'prototype demos (numbered versions), your policy answers with the product on screen, your acceptance', 'try the prototype, answer the open policy questions, accept with `sdd.cjs transition --completed 02 --approved-by "<you>"`'],
     ['03', `contracts compiled against the prototype, spec completed, Red Team rounds, sampled interpretation diff${info.ui ? ', wireframes captured from the prototype' : ''} (agent, prototype running)`, `answer the policy questions a round raises (one per message, or all of them in ${AGENDA_FILE})${info.ui ? '; review each captured screen' : ''}`],
     ['04', 'oracle recorded from the prototype and predicted from the spec, phases, freeze', 'approve the freeze, after reading the page that says what it locks (`specs/logs/freeze-preview.html`)'],
@@ -2473,7 +2651,7 @@ function cmdReadiness(p) {
 
   // Path to a full spec: the stages left before the freeze, in plain words, with the next action that is the user's.
   const next = nextStage(state, info);
-  const SPEC_PATH = specPath(info);
+  const SPEC_PATH = specPath(info, next === '01b');
   const idx = next ? SPEC_PATH.findIndex(([s]) => s === next) : -1;
   if (idx >= 0) {
     console.log('  path to a full (frozen) spec:');
@@ -3301,14 +3479,34 @@ const LEGACY_STATES = {
   '02_adversarial_swarm_analysis': ['01', 'contracts were written before a prototype ran (older pipeline): the brief is done, the prototype (02) is next; Stage 03 re-hardens against it'],
   '03_interactive_wireframing': ['01', 'wireframes were approved before a prototype ran (older pipeline): the prototype (02) is next and supersedes them; Stage 03 captures wireframes from it'],
 };
+// v3.1 to v3.3 ran 03p before 03: there the wireframes were captured from a prototype the user had already accepted.
+const LEGACY_PROTOTYPE = '03p_prototype';
+const LEGACY_WIREFRAMES = '03_interactive_wireframing';
+const WIREFRAMES_FROM_PROTOTYPE = ['02', 'wireframes were captured from the accepted prototype (03p, then 03, in the older pipeline): the acceptance stands, so Stage 02 is complete; hardening (03) is next and finds them in specs/wireframes/'];
 const LEGACY_LOGS = [['specs/logs/03p-prototype.md', PROTOTYPE_FILE], ['specs/logs/02-swarm.md', SWARM_FILE], ['specs/logs/02-rulings.md', RULINGS_FILE], ['specs/logs/03p-decisions.md', DECISIONS_FILE]];
+const ENTRY_FILES = ['CLAUDE.md', 'AGENTS.md', '.cursorrules'];
+// What the entry files said in the pipelines that kept no copy of them (before v3.0 there is no _config/entrypoint.md):
+// sha256 of the text with LF line ends, as L.hashFile gives it. A file that still says one of these was never changed
+// by its project. From v3.0 on, an entry file is compared with the entrypoint.md of the pipeline being replaced.
+const EARLIER_ENTRY_TEXTS = new Set([
+  'dd4956917b5e8a2edc8046b41e7787126fe75a2beabc130820fa52c80e31a713', // 2026.05.27
+  'fe2fd4098dba3113dffd55a75a7b4a6ce9b60ecc2329a2206d7018efa83510af', // 2026.05.28
+  '34e78dbd3eb1aacf8b338fab206926af70bc84989d49cdfee9ee0fd02cfe1d88', // 2026.09.28-v2
+]);
+// Where a project starts again when its pipeline kept no tools and no lock (`upgrade --restart`).
+const RESTART_ROUTES = {
+  '01b': 'the project has working code: Stage 01b adopts it (the running system is the prototype; what the earlier pipeline wrote is evidence of intent, never the spec)',
+  '01': 'the project has no working code: Stage 01 takes the earlier spec as the brief, and the prototype (02) comes next',
+};
+const STEP_ZERO = 'Project Initialization';
+// Said in the log of a project that starts again. A freeze locks these folders whole: a file left there is read as this pipeline's own, or by nothing (unreadFiles).
+const LEFT_IN_FROZEN_FOLDERS = '- A freeze locks `specs/contracts/`, `specs/fixtures/` and `specs/wireframes/` whole. A file the earlier pipeline left there under a name this pipeline reads (`openapi.yaml`, a file of `fixtures/cases/`, a wireframe of a project with screens) is read as this pipeline\'s own: Stages 03 and 04 replace it by what they write. Any other one is read by nothing, and `sdd.cjs check` names it from the first stage on (`check --spec`) until it is declared or taken out of those folders. Before the freeze of Stage 04, every file listed above for those folders has been replaced or is gone.';
 
 function templateVersion(dir) {
   const m = readText(path.join(dir, 'WORKSPACE_ROUTING.md')).match(/<!--\s*version:\s*(.+?)\s*-->/);
   return m ? m[1] : 'unknown';
 }
 
-/** Replace specs/.sdd with the template's copy: state file kept, legacy logs renamed, entry files regenerated, upgrade log written. */
 /** The entries of a pipeline's upgrade notes (`## <id>: <title>` sections of _config/upgrade-notes.md), newest first; none in a pipeline that predates the file. */
 function upgradeNotes(sddDir) {
   const text = readText(path.join(sddDir, '_config/upgrade-notes.md')).replace(/\r\n/g, '\n');
@@ -3319,36 +3517,74 @@ function upgradeNotes(sddDir) {
   });
 }
 
+/**
+ * Replace specs/.sdd with the template's copy: state file kept (older stage names mapped), legacy logs renamed, entry
+ * files regenerated, upgrade log written. The project's own files are read here, never the running tool's copy: the
+ * template's script upgrades a project with --root, and then p.config and p.entrypoint are the new pipeline's.
+ */
 function cmdUpgrade(p, args) {
   const from = typeof args.flags.from === 'string' ? path.resolve(args.flags.from) : null;
   if (!from) fail('upgrade requires --from <template-root> (the folder holding specs/.sdd of the new template)');
   const srcSdd = exists(path.join(from, 'specs/.sdd/WORKSPACE_ROUTING.md')) ? path.join(from, 'specs/.sdd') : (exists(path.join(from, 'WORKSPACE_ROUTING.md')) ? from : null);
   if (!srcSdd) fail(`${from}: no specs/.sdd/WORKSPACE_ROUTING.md (point --from at the template's root)`);
   const dstSdd = path.join(p.root, 'specs/.sdd');
-  const oldVersion = exists(dstSdd) ? templateVersion(dstSdd) : 'none';
+  const hadPipeline = exists(dstSdd);
+  const oldVersion = hadPipeline ? templateVersion(dstSdd) : 'none';
   const newVersion = templateVersion(srcSdd);
   const state = exists(p.state) ? readText(p.state) : null;
-  const oldEntry = exists(p.entrypoint) ? readText(p.entrypoint) : null;
+  // The state as the pipeline being replaced left it; null where there is none or it cannot be read (then it is left as it is).
+  let was = null;
+  try { const s = state === null ? null : JSON.parse(state); if (L.isPlainObject(s)) was = s; } catch { /* unreadable state */ }
+  const wasAt = was ? `${was.stepName || '—'} (lastCompletedStep=${was.lastCompletedStep})` : 'no state file';
+
+  // A pipeline from before v3.0 kept no tools: no check, no oracle, no lock. Its stages up to 03 still say something
+  // here (LEGACY_STATES). From 04 on a state stands on a lock, and a lock on contracts and an oracle that such a
+  // project never had: no gate can pass from there. The project starts again, and whoever runs the upgrade says where,
+  // because the tool cannot see whether there is working code.
+  const noTools = hadPipeline && !exists(path.join(dstSdd, 'scripts/sdd.cjs'));
+  const restart = args.flags.restart === undefined ? null : args.flags.restart;
+  const routes = Object.entries(RESTART_ROUTES).map(([s, why]) => `  --restart ${s.padEnd(3)}  ${why}`).join('\n');
+  if (restart !== null) {
+    if (!RESTART_ROUTES[restart]) fail(`upgrade --restart says where the project starts again:\n${routes}`);
+    if (!noTools) fail(`upgrade --restart is for a project whose pipeline kept no tools (before v3.0). ${hadPipeline ? `This one (${oldVersion}) has them: its state carries over, and so does a lock` : `${p.root} has no specs/.sdd: there is nothing to start again`}. Run the upgrade without --restart.`);
+  } else if (noTools && was && was.lastCompletedStep >= 4 && !exists(p.lock)) {
+    fail(`upgrade: nothing was changed. The pipeline of this project (${oldVersion}) kept no tools and no lock, and its state says ${wasAt}. In this pipeline a state from Stage 04 on stands on a lock, and a lock on contracts and an oracle that this project does not have: no gate could pass from there. The project starts again, with what it has kept as evidence. Say where:\n${routes}\nCommit first: specs/.sdd/ is replaced, and that stage writes specs/SPEC.md again in this pipeline's form.`);
+  }
+
+  // What an entry file says when its project never changed it: the entrypoint.md of the pipeline being replaced, read
+  // before it goes.
+  const entryFile = path.join(dstSdd, '_config/entrypoint.md');
+  const oldEntry = exists(entryFile) ? L.hashFile(entryFile) : null;
+  // Was a prototype accepted before the wireframes? A 03p row in the transition log says that stage completed; where
+  // no log was kept, the stage folder of the pipeline being replaced says its order had one (03 could not run before 03p).
+  const rows = readTransitions(p);
+  const prototypeFirst = rows.some(t => t.completed === LEGACY_PROTOTYPE) || (!rows.length && exists(path.join(dstSdd, LEGACY_PROTOTYPE)));
   const oldNotes = new Set(upgradeNotes(dstSdd).map(n => n.id));
   // L.rel: forward slashes on every OS, so the upgrade log reads the same on Windows and POSIX.
-  const oldFiles = exists(dstSdd) ? Object.fromEntries(L.listFiles(dstSdd).map(f => [L.rel(dstSdd, f), L.hashFile(f)])) : {};
+  const oldFiles = hadPipeline ? Object.fromEntries(L.listFiles(dstSdd).map(f => [L.rel(dstSdd, f), L.hashFile(f)])) : {};
   // replace the pipeline files
-  if (exists(dstSdd)) fs.rmSync(dstSdd, { recursive: true, force: true });
+  if (hadPipeline) fs.rmSync(dstSdd, { recursive: true, force: true });
   fs.cpSync(srcSdd, dstSdd, { recursive: true, filter: s => !/sdd-state\.json$|__pycache__|\.DS_Store$/.test(s) });
   fs.mkdirSync(path.dirname(p.state), { recursive: true });
   if (state !== null) fs.writeFileSync(p.state, state);
-  // legacy stage names → today's numbering (the only time the tool rewrites the state outside a transition)
+  // The two times the tool rewrites the state outside a transition: a legacy stage name → today's numbering, and a
+  // project that starts again (--restart).
   let mapped = null;
-  if (state !== null) {
-    try {
-      const s = JSON.parse(state);
-      const m = LEGACY_STATES[s.stepName];
-      if (m) {
-        const [target, why] = m;
-        mapped = `${s.stepName} (lastCompletedStep=${s.lastCompletedStep}) → ${L.STAGES[target].name} (${L.STAGES[target].num}): ${why}`;
-        L.writeJson(p.state, { ...s, lastCompletedStep: L.STAGES[target].num, stepName: L.STAGES[target].name, notes: `${s.notes ? s.notes + '; ' : ''}upgrade ${newVersion}: mapped legacy stage ${s.stepName} → ${L.STAGES[target].name}` });
-      }
-    } catch { /* unreadable state: left as is */ }
+  let restarted = null;
+  if (restart !== null) {
+    // -1 is "adoption is next" (what Stage 00 --resume 01b leaves); 0 is the start of a new project. The stage begins
+    // now: a file written under the earlier pipeline is not a file of this stage.
+    const last = restart === '01b' ? -1 : 0;
+    const base = was || L.readJson(path.join(dstSdd, '_config/sdd-state.json.template'));
+    restarted = `${wasAt} → ${STEP_ZERO} (${last}), next ${L.STAGES[restart].name}: ${RESTART_ROUTES[restart]}`;
+    L.writeJson(p.state, { ...base, lastCompletedStep: last, stepName: STEP_ZERO, timestamp: new Date().toISOString(), notes: `upgrade ${newVersion}: started again at ${L.STAGES[restart].name}; was ${wasAt} under ${oldVersion}, a pipeline that kept no tools and no lock` });
+  } else if (was) {
+    const m = was.stepName === LEGACY_WIREFRAMES && prototypeFirst ? WIREFRAMES_FROM_PROTOTYPE : LEGACY_STATES[was.stepName];
+    if (m) {
+      const [target, why] = m;
+      mapped = `${wasAt} → ${L.STAGES[target].name} (${L.STAGES[target].num}): ${why}`;
+      L.writeJson(p.state, { ...was, lastCompletedStep: L.STAGES[target].num, stepName: L.STAGES[target].name, notes: `${was.notes ? was.notes + '; ' : ''}upgrade ${newVersion}: mapped legacy stage ${was.stepName} → ${L.STAGES[target].name}` });
+    }
   }
   const newFiles = Object.fromEntries(L.listFiles(dstSdd).map(f => [L.rel(dstSdd, f), L.hashFile(f)]));
   const added = Object.keys(newFiles).filter(f => !(f in oldFiles));
@@ -3360,15 +3596,29 @@ function cmdUpgrade(p, args) {
     const o = path.join(p.root, oldRel), n = path.join(p.root, newRel);
     if (exists(o) && !exists(n)) { fs.renameSync(o, n); renamed.push(`${oldRel} → ${newRel}`); }
   }
-  // entry files: regenerated when they still equal the old entrypoint (or are missing); a customized one is left alone
-  const newEntry = readText(p.entrypoint);
+  // Entry files: one that is missing, or still says what a pipeline wrote (the one being replaced, this one, or a
+  // pipeline from before v3.0), is regenerated. One that says anything else was changed by the project and is left
+  // alone. Compared by L.hashFile, which reads CRLF and LF as one text: a checkout may have either.
   const entries = [];
-  for (const f of ['CLAUDE.md', 'AGENTS.md', '.cursorrules']) {
-    const fp = path.join(p.root, f);
-    const cur = exists(fp) ? readText(fp) : null;
-    if (cur === null || cur === oldEntry || cur === newEntry) { fs.writeFileSync(fp, newEntry); entries.push(`${f}: regenerated`); }
-    else entries.push(`${f}: left as is (customized; append the new entrypoint by hand — specs/.sdd/_config/entrypoint.md)`);
+  if (!exists(entryFile)) entries.push(`${ENTRY_FILES.join(', ')}: left as they are (the template has no specs/.sdd/_config/entrypoint.md)`);
+  else {
+    const newEntry = fs.readFileSync(entryFile);
+    const newEntryHash = L.hashFile(entryFile);
+    for (const f of ENTRY_FILES) {
+      const fp = path.join(p.root, f);
+      const said = exists(fp) ? L.hashFile(fp) : null;
+      if (said === null || said === oldEntry || said === newEntryHash || EARLIER_ENTRY_TEXTS.has(said)) { fs.writeFileSync(fp, newEntry); entries.push(`${f}: regenerated`); }
+      else entries.push(`${f}: left as is (customized; put the new entry point in by hand, in place of the earlier pipeline's rules — specs/.sdd/_config/entrypoint.md)`);
+    }
   }
+  // A second build is the user's request (manifest.equivalenceTarget 2). Pipelines up to the first v3.5 wrote 2 as
+  // their default, so a manifest that says 2 and cites no decision may ask for a build that nobody asked for. The tool
+  // cannot tell which: it says so, and the user decides.
+  let secondBuild = null;
+  try {
+    const m = exists(p.manifest) ? L.readJson(p.manifest) : null;
+    if (L.isPlainObject(m) && m.equivalenceTarget === 2 && !m.equivalenceTargetDecision) secondBuild = { release: m.equivalenceCadence === 'release' };
+  } catch { /* a manifest that cannot be read is for `check` to report */ }
   // upgrade log
   const tag = newVersion.replace(/[^0-9A-Za-z.-]+/g, '-');
   let logFile = path.join(p.logs, `upgrade-${tag}.md`);
@@ -3381,8 +3631,51 @@ function cmdUpgrade(p, args) {
     : lockV.valid
       ? `The lock v${lockV.lock.lockVersion} still matches (same pipeline files).`
       : `The lock v${lockV.lock.lockVersion} now differs ${specFileCounts(lockV) ? `by the pipeline pin (${L.pipelineLine(lockV)}) and by spec files (${specFileCounts(lockV)})` : `only by the pipeline pin: ${L.pipelineLine(lockV)}`}. Re-freeze with the user's approval: \`sdd.cjs preview\` (its page says what differs from the lock), then \`sdd.cjs freeze --reason "upgrade: ${newVersion}" --approved-by "<user>"\` (every gate from Stage 04 on refuses until then).`;
-  // What the new pipeline asks that the old one did not: the entries of upgrade-notes.md the old pipeline lacked.
-  const asks = upgradeNotes(dstSdd).filter(n => !oldNotes.has(n.id));
+  // What the new pipeline asks that the old one did not: the entries of upgrade-notes.md the old pipeline lacked. A
+  // project that starts again has no work that passed under an older pipeline: every stage is done by this one's contract.
+  const asks = restart !== null ? [] : upgradeNotes(dstSdd).filter(n => !oldNotes.has(n.id));
+  // For a project that starts again: what the earlier pipeline left in specs/, and what each stage contract says of it.
+  // The three folders are the ones a freeze locks whole: their files are named, so that each is seen to before Stage 04.
+  const NAMED = 30;
+  const left = restart === null ? [] : [['specs/SPEC.md'], ['specs/DESIGN.md'], ['specs/CODING_STANDARDS.md'], ['specs/DECISION_LOG.md'], ['specs/GAPS.md'], ['specs/IMPLEMENTATION_PHASES.md'], ['specs/contracts', true], ['specs/fixtures', true], ['specs/wireframes', true]]
+    .flatMap(([rel, dir]) => {
+      const at = path.join(p.root, rel);
+      if (!exists(at)) return [];
+      if (!dir) return [`- \`${rel}\``];
+      const files = L.listFiles(at).map(x => L.rel(at, x)).sort();
+      return [`- \`${rel}/\`, ${files.length} file(s)${files.length ? `: ${files.slice(0, NAMED).map(x => `\`${x}\``).join(', ')}${files.length > NAMED ? `, and ${files.length - NAMED} more` : ''}` : ''}`];
+    });
+  const other = restart === '01b' ? '01' : '01b';
+  const restartSection = restart === null ? '' : `## The project starts again at ${L.STAGES[restart].name}
+
+The pipeline this project ran on (\`${oldVersion}\`) kept no tools and no lock. Nothing it wrote is frozen, and its state, ${wasAt}, says nothing that this pipeline can check: the state now says the pipeline starts here.
+
+What the earlier pipeline left in \`specs/\` (as found by this upgrade):
+${left.length ? left.join('\n') : '- nothing'}
+
+${restart === '01b'
+    ? `The project has working code, so it is adopted (\`specs/.sdd/01b_adoption/CONTEXT.md\`): the running system is the prototype, and Stage 02 is a walkthrough of it.
+- What the earlier pipeline wrote is evidence of intent, never the spec. The code describes today; the earlier text describes what someone meant. Where they agree, the text supplies the rationale and the \`DECISION_LOG.md\` entry. Where they disagree, the code's behavior goes into the draft and the disagreement is a \`specs/GAPS.md\` row for the user at the walkthrough.
+- \`specs/SPEC.md\` is written again in Stage 01b, in this pipeline's sections, as the draft of what the code does today. Commit the earlier text first, so that it stays readable beside the draft.
+- An earlier decision log and gap register carry over with their ids.
+- Earlier contracts, cases and wireframes are inputs to Stages 03 and 04, never frozen as they are.
+${LEFT_IN_FROZEN_FOLDERS}`
+    : `The project has no working code, so the earlier spec is the brief, not the spec (\`specs/.sdd/01_brainstorming/CONTEXT.md\`, Process step 1): read it, carry its decisions into \`DECISION_LOG.md\` (cite the document), write the draft sections from it, and ask only the core-flow questions it leaves open.
+- Its earlier hardening is not trusted: it was done against prose. Stage 03 hardens again against the running prototype.
+- \`specs/SPEC.md\` is written again in Stage 01, in this pipeline's sections. Commit the earlier text first, so that it stays readable beside the draft.
+- Contracts, oracle cases and wireframes it brings along are inputs to Stages 03 and 04, never frozen artifacts.
+${LEFT_IN_FROZEN_FOLDERS}`}
+
+If that is not how the project stands (${restart === '01b' ? 'there is no working code after all' : 'there is working code after all'}), \`sdd.cjs transition --completed ${other}\` is in order from this state as well: ${RESTART_ROUTES[other]}.
+`;
+  const secondBuildSection = !secondBuild ? '' : `## The second build: the user's decision
+
+\`specs/contracts/manifest.json\` says \`"equivalenceTarget": 2\` and cites no decision for it. Pipelines up to the first v3.5 wrote 2 as their default. In this pipeline the default is one build, and a second one (build B: made from the frozen set alone, compared, never shipped) is made when the user asks for it. As the manifest stands, Stage 07 asks this project for build B and a diff with zero divergences ${secondBuild.release ? 'before a release (`equivalenceCadence: "release"`; a slice before that certifies L1 with "L2 pending")' : 'on every slice'}.
+
+Ask the user which it is, and never choose for them (\`specs/.sdd/07_verification_before_completion/CONTEXT.md\`, L2):
+- **One build:** remove \`equivalenceTarget\` from the manifest (or set it to 1), cite in \`equivalenceTargetDecision\` the \`DECnnn\` that records the user's decision, and bring the "Equivalence target" line of \`specs/SPEC.md\` §0 in line. ${!lockV ? 'Nothing is frozen yet: it is an edit of the manifest.' : lockV.valid ? 'The manifest is frozen: the change ends in a re-freeze that the user approves (`sdd.cjs preview`, then `sdd.cjs freeze`).' : 'The manifest is frozen: the change goes into the re-freeze this upgrade needs anyway, and the page of `sdd.cjs preview` shows it beside the pipeline line.'}
+- **Keep the second build:** record the user's request as a \`DECnnn\` in \`specs/DECISION_LOG.md\` and cite it in \`manifest.equivalenceTargetDecision\`${!lockV ? '' : lockV.valid ? ' (a re-freeze as well: the manifest changes)' : ' (the same re-freeze)'}. A later upgrade then says nothing about it.
+`;
   const cp = require('child_process');
   const run = cmd => { const r = cp.spawnSync(process.execPath, [__filename, cmd, '--root', p.root], { encoding: 'utf8' }); return (r.stdout + r.stderr).trim(); };
   const body = `# Upgrade to pipeline ${newVersion} (${new Date().toISOString().slice(0, 10)})
@@ -3390,10 +3683,10 @@ function cmdUpgrade(p, args) {
 Resume with: "Read ${L.rel(p.root, logFile)}, run \`node specs/.sdd/scripts/sdd.cjs status\` and \`readiness\`, continue from Next actions."
 
 ## What changed in this workspace
-- \`specs/.sdd/\` → template \`${newVersion}\` (was \`${oldVersion}\`): ${added.length} file(s) added, ${changed.length} changed, ${removed.length} removed. State file ${mapped ? `mapped: ${mapped}` : `untouched${state === null ? ' (none existed)' : ''}`}.
+- \`specs/.sdd/\` → template \`${newVersion}\` (was \`${oldVersion}\`): ${added.length} file(s) added, ${changed.length} changed, ${removed.length} removed. State file ${mapped ? `mapped: ${mapped}` : restarted ? `started again: ${restarted}` : `untouched${state === null ? ' (none existed)' : ''}`}.
 - Logs renamed: ${renamed.length ? renamed.join('; ') : 'none needed'}.
 - Entry files: ${entries.join('; ')}.
-- Written by \`sdd.cjs upgrade --from ${from}\`. ${lockNote}
+- Written by \`sdd.cjs upgrade --from ${from}${restart !== null ? ` --restart ${restart}` : ''}\`. ${lockNote}
 
 ### Files added
 ${added.map(f => `- ${f}`).join('\n') || '- none'}
@@ -3401,10 +3694,12 @@ ${added.map(f => `- ${f}`).join('\n') || '- none'}
 ### Files removed
 ${removed.map(f => `- ${f}`).join('\n') || '- none'}
 
-## What this pipeline asks that the previous one did not
+${restartSection ? `${restartSection}\n` : ''}${secondBuildSection ? `${secondBuildSection}\n` : ''}## What this pipeline asks that the previous one did not
 ${asks.length
     ? `_From \`specs/.sdd/_config/upgrade-notes.md\`: ${asks.length} change(s) after which a project that passed can fail, or a stage asks for something new. Each belongs in "Next actions" below, or in a line that says why it does not apply here._\n\n${asks.map(n => `### ${n.title}\n\n${n.body}`).join('\n\n')}`
-    : '- nothing: the previous pipeline already had every entry of `specs/.sdd/_config/upgrade-notes.md`.'}
+    : restart !== null
+      ? '- nothing to carry over: the project starts again, so every stage is done by this pipeline\'s own contract and no change between two pipelines applies to work already done.'
+      : '- nothing: the previous pipeline already had every entry of `specs/.sdd/_config/upgrade-notes.md`.'}
 
 ## What the tooling says (right after the upgrade)
 
@@ -3429,8 +3724,10 @@ No \`transition\` or \`freeze\` without the user's explicit word; never hand-edi
   console.log(`Upgraded specs/.sdd: ${oldVersion} → ${newVersion} (${added.length} added, ${changed.length} changed, ${removed.length} removed)`);
   if (lockV && !lockV.valid) console.log(`  lock: ${lockNote}`);
   if (mapped) console.log(`  state mapped: ${mapped}`);
+  if (restarted) console.log(`  state started again: ${restarted}`);
   renamed.forEach(x => console.log(`  renamed ${x}`));
   entries.forEach(x => console.log(`  ${x}`));
+  if (secondBuild) console.log('  second build: specs/contracts/manifest.json says equivalenceTarget 2 and cites no decision. That was the default of older pipelines; in this one it is the user\'s request. Ask the user whether to keep it: the log says how to do either');
   if (asks.length) console.log(`  asks of this project (${asks.length}): ${asks.map(n => n.id).join(', ')} — each is in the log with what to do`);
   console.log(`Wrote ${L.rel(p.root, logFile)} — fill in "Where the project really is" and "Next actions", then show it to the user.`);
   return 0;
@@ -3475,7 +3772,7 @@ function dashboardData(p) {
   const diff = latestReport(p, 'diff-', () => true);
   const twice = latestReport(p, 'repeat-', () => true);
   const ed = latestReport(p, 'expectdiff-', () => true);
-  const sp = specPath(info);
+  const sp = specPath(info, next === '01b');
   const idx = next ? sp.findIndex(([s]) => s === next) : -1;
   let slice = null;
   if (ctx.manifest) {
@@ -3807,6 +4104,8 @@ function previewOf(p, r, ctx, v, opts = { page: true }) {
     suites: [...byFile.entries()].map(([file, cases]) => ({ file, cases })),
     coverage: r.notes.find(n => n.startsWith('coverage:')) || null,
     checkWarnings: r.warnings.length,
+    // What this freeze would lock without anything reading it: `check` warns of it, and the page names each file to whoever approves.
+    unread: unreadFiles(p, info.interfaces).map(u => u.file),
     exemptions,
     unnoticed,
     decisions,
@@ -3843,6 +4142,8 @@ function cmdPreview(p, args) {
     // What the page is of: the hash a lock of this frozen set gets, and one hash over what the page showed in words.
     frozen: pv.frozen, shown: pv.shown,
     lockVersion: pv.page.next, base: pv.page.base, unchanged: pv.page.unchanged, record: pv.record, diff: pv.page.diff,
+    // The files the page named as read by nothing: kept with the page, so a lock says what it locked unread.
+    unread: pv.page.unread,
   });
   PV.lines(pv.page).forEach(l => console.log(l));
   console.log(pv.page.unchanged
