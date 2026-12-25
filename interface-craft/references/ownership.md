@@ -79,12 +79,39 @@ set this value, keep the project's value and stop.
 | 11 | Removing the tap highlight | jakub: only where the control draws its own pressed state. emil: globally | **jakub's condition** | Removing feedback without a replacement breaks I2. With a pressed state in place, emil's result follows |
 | 12 | Loading shimmer | owl: indicator thresholds at 100 ms, 1 s, 10 s. emil: no skeleton shimmer for loads under 300 ms | **owl** for the thresholds | No real conflict; emil's note refines owl's 100 ms to 1 s band |
 | 13 | `will-change` | Both: only after stutter is seen | none needed | `emil/animation-performance` owns the diagnosis |
-| 14 | Radius, focus ring, type scale, colour, spacing | Only jakub gives values | **jakub** | No other vendored file states values for these. The project's tokens still come first |
+| 14 | Radius, focus ring, type scale, colour, spacing | Only jakub gives values | **jakub** | No other vendored file states values for these. The project's tokens still come first. They are a fallback for one missing value in a product that has a look, never the look of a product that has none (`SKILL.md`, "When no look is recorded") |
 
 Two things the sources hold that are **not** carried into the standards as failures: emil's
 "flag on sight" list for code (`scale(0)`, `ease-in`, `transition: all`, animating layout
 properties) and jakub's house polish values. They are how a worker should build. On a finished
 screen they matter only through what the person experiences, which `review-standards.md` states.
+
+## Topics no source owns
+
+None of the three sources treats these as a subject of its own, so no row above gives them an
+owner and `routing.md` has no row for them. The sources still test parts of each, and those parts
+hold.
+
+| Topic | What the sources do settle |
+|---|---|
+| The table of records as a pattern: sorting, paging, choosing rows, acting on many at once, editing in place, choosing columns | Its markup (A5), numbers in its columns (V8), the filters and the order in effect (I3), its form at small sizes (R2, R5), asking before an action on many items (I7) |
+| Sending a file: choosing it, dropping it, its progress, a file that is refused | Waiting and progress (I4, `owl/interaction-design/skills/loading-states/SKILL.md`), the error and what was kept (I5), another way to do anything done by dragging (A9) |
+| Entering a date or a time: pickers, ranges, time zones | What a field accepts and tidies (I6, `jakub/skills/better-accessibility/forms.md`), dates by locale (`jakub/skills/better-writing/patterns.md`) |
+| Notices: a list of them, a count, what interrupts and what waits | A message that appears is announced (A6), how long it stays (I2), how a toast moves (`emil/skills/animate/RECIPES.md`) |
+| What a person may not do: roles, plans, read-only | An unavailable option says what would make it available (C9), a disabled control says why (I12), the states to draw for each role (`jakub/skills/state-machine/SKILL.md`) |
+
+For one of these:
+
+1. Use the pattern the product already has.
+2. Where it has none, it is a new thing and a choice for the owner: build to the outcomes in the
+   second column, once, as a shared component, and propose what you built as a decision, since
+   the next screen will need the same answer (`decisions-format.md`, "Proposing an entry").
+3. Say in the hand-back that no source owned it. Do not give a rule from memory as though a
+   source held it.
+
+Adding a source that owns one of these is the owner's call. It needs the files copied at a pinned
+commit with their licence (`sources/sources.lock.json`), a row in the table of owners above and a
+row in `routing.md`.
 
 ## Source files that claim more than they own
 

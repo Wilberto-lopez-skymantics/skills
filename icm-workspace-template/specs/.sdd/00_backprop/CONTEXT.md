@@ -10,6 +10,7 @@ The only door into the frozen set. A defect means either the code broke the spec
 
 - A Stage 05 builder believes an oracle case is wrong, or needs information the frozen set does not contain (spec gap).
 - `oracle.cjs diff` reports divergences between two independent builds.
+- `oracle.cjs repeat` reports that one build answers differently twice, or no longer answers as it did when its lock was certified.
 - Stage 07 verification fails, or a defect escapes to production.
 - The user asks to trace a bug back to its source.
 
@@ -54,6 +55,7 @@ Create `specs/changes/SCR-NNN.md`:
 | Stage that should have caught it | e.g. 02 (Fork Test missed whitespace handling) |
 | Proposed frozen-set edits | exact diffs per file (SPEC §, contract, fixture) |
 | New / changed cases | ids + what each one distinguishes |
+| Cases that cite the changed sections | output of `node specs/.sdd/scripts/sdd.cjs cites "<section, rule or contract entry>"` per edit: the cases to predict and run again, and the size of the change |
 | New invariant | `- **Vn:** …` (if applicable) |
 | Pipeline change | CONTEXT.md / _config edit (class E only) |
 ```
@@ -64,8 +66,10 @@ Present the SCR to the user. ⊥ edit any frozen file until the user explicitly 
 ### 5. Apply
 Edit exactly the approved files. Then:
 - **Discrimination check (A′ and C):** run the new case(s) against the current build — `node specs/.sdd/scripts/oracle.cjs run --case <ids>`. They ! FAIL on the build that exhibits the defect (for divergences: on at least one of the two builds). A case that passes against the defective build does not catch the defect; rewrite it.
+- **A capture changes (browser, class B | C of a `diff-ui --reference` divergence):** capture the state again as Stage 03 §6 says (`--reset`, its setup module in `specs/wireframes/`), `ui-specgen.cjs`, run the UI suite with `SDD_UI_OBS_FILE=specs/logs/ui-obs.jsonl`, `oracle.cjs diff-ui --a specs/logs/ui-obs.jsonl --reference` → 0 divergent. The user sees every changed wireframe before the freeze: a capture is the screen they approved.
 - `node specs/.sdd/scripts/sdd.cjs check` → ! pass (coverage includes any new invariant).
-- `node specs/.sdd/scripts/sdd.cjs freeze --reason "SCR-NNN: <title>" --approved-by "<user>"`.
+- `node specs/.sdd/scripts/sdd.cjs preview` → `specs/logs/freeze-preview.html`: what this freeze changes since the lock, in the user's terms. Its `Since lock vN` list ! is what the SCR proposed and no more: ∀ outcome, rule, case, screen or degree of freedom it lists that the SCR does not → ⊥ freeze (an edit nobody approved: undo it | back to §4). ∀ changed or removed case → named in `specs/changes/SCR-NNN.md` (the page marks one that nothing names). Give the user the page and that list before the freeze: it is what their approval of §4 became.
+- `node specs/.sdd/scripts/sdd.cjs freeze --reason "SCR-NNN: <title>" --approved-by "<user>"`. It records the approval of §4: the name of the user who gave it, this order of arguments (`WORKSPACE_ROUTING.md` §Core Rules: an approval is the user's act). It refuses without a preview of this exact content, and keeps the page as `specs/logs/freeze-v<N>.html`.
 
 ### 6. Log
 Append to `specs/backprop-log.md` (create if ∄):
@@ -86,7 +90,7 @@ Append to `specs/backprop-log.md` (create if ∄):
 
 ## Outputs
 - `specs/changes/SCR-NNN.md` (+ `specs/changes/SCR-NNN/cases.json` drafts)
-- Approved edits to the frozen set + new `specs/spec.lock.json` version
+- Approved edits to the frozen set + new `specs/spec.lock.json` version + `specs/logs/freeze-v<N>.html` (the page of that freeze)
 - `specs/backprop-log.md`
 - `specs/.sdd/_config/sdd-state.json` (via `sdd.cjs transition`)
 

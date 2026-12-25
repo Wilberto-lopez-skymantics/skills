@@ -50,23 +50,73 @@
       "additionalProperties": { "type": "string" }
     },
     "observedHeaders": {
-      "description": "Response headers SPEC declares contractual beyond the profile's HTTP-10 set (lowercase). `oracle diff` compares only contractual headers.",
+      "description": "Response headers SPEC declares contractual beyond the profile's HTTP-10 set (lowercase). `oracle diff` compares only contractual headers; `oracle run` fails one that a step states headers without naming.",
       "type": "array",
       "items": { "type": "string", "pattern": "^[a-z0-9-]+$" }
+    },
+    "principals": {
+      "description": "Who the generated requests of a secured API are sent as: for each principal, the request headers that make a request that principal's. `first` sends every generated request to an operation with `security` (profile cases and probes) and makes the resources they use. `second` is another principal, with no right over what the first one made beyond what SPEC gives every authenticated caller: it sends only the probes that ask what it finds there. Every value takes its credential from the environment of whoever runs the oracle, e.g. { \"first\": { \"Authorization\": \"Bearer {{$env:ORACLE_FIRST_TOKEN}}\" } }: the frozen set never holds one. A credential must be one that every graded build accepts as that principal after the reset hook (SPEC §3 says who the principal is and how a build comes to know it). Frozen with the fixtures: a change here regenerates the profile cases and the probes.",
+      "type": "object",
+      "required": ["first"],
+      "additionalProperties": false,
+      "properties": {
+        "first": { "$ref": "#/$defs/credentials" },
+        "second": { "$ref": "#/$defs/credentials" }
+      }
+    },
+    "profileCases": {
+      "description": "What `oracle.cjs gen-profile-cases` cannot read from the contracts. Frozen with the fixtures: a change here regenerates specs/fixtures/cases/generated-profile.json.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "phases": {
+          "description": "operationId -> the phase in which the operation is first built. Needed only for an operation no hand-written case calls (e.g. getHealth); for the others the generator takes the earliest phase of the hand-written cases that call them.",
+          "type": "object",
+          "additionalProperties": { "type": "integer", "minimum": 1 }
+        },
+        "exclude": {
+          "description": "Generated cases this project turns off: the profile does not decide them here (a domain rule changes the answer). `title` is the case title, `*` matches any text; the excluded behavior needs a domain case that cites SPEC.md.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["title", "reason"],
+            "additionalProperties": false,
+            "properties": { "title": { "type": "string", "minLength": 3 }, "reason": { "type": "string", "minLength": 20 } }
+          }
+        },
+        "nonEmptyCollections": {
+          "description": "Collection paths that hold items after the reset hook (seed data). No case that states a whole page is generated for them.",
+          "type": "array",
+          "items": { "type": "string", "pattern": "^/" }
+        },
+        "idPrefix": { "description": "Prefix of the generated case ids (default PROF).", "type": "string", "pattern": "^[A-Z][A-Z0-9]*$" }
+      }
     },
     "variablePaths": {
       "description": "Declared degrees of freedom: JSONPath-like patterns ($..id, $.data[*].created_at) whose values may differ between builds in `oracle diff` (type must still match). Must mirror SPEC.md §Equivalence Boundary.",
       "type": "array",
       "items": { "type": "string", "pattern": "^\\$" }
+    },
+    "uiVariableText": {
+      "description": "Declared degrees of freedom of the rendered UI (interface `browser`): regular expressions. Every match in a line of an ARIA snapshot, or in a URL path, is compared as one placeholder by `oracle diff-ui`, between a build and the captured screen states and between two builds (e.g. \"Created [A-Z][a-z]{2} \\\\d{1,2}, \\\\d{4}\" for a date the build writes when the test runs). Ids (UUID) and RFC 3339 timestamps are placeholders without being listed. A pattern never spans two lines and never matches the empty string. Must mirror SPEC.md §Equivalence Boundary.",
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
     }
   },
   "$defs": {
+    "credentials": {
+      "description": "Request header -> value. Each value holds at least one {{$env:NAME}}: the credential is a value of the environment at the moment a request is sent, and is never written here.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "pattern": "^[A-Za-z0-9!#$%&'*+.^_`|~-]+$" },
+      "additionalProperties": { "type": "string", "minLength": 1 }
+    },
     "target": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "baseUrl": { "type": "string" },
-        "env": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Extra env for hooks, adapters and run steps of this target." }
+        "env": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Extra env for hooks, adapters and run steps of this target. A {{$env:NAME}} in a request to this target reads it first: a credential that differs from build to build is set here, e.g. { \"ORACLE_FIRST_TOKEN\": \"${ORACLE_B_FIRST_TOKEN}\" }." }
       }
     },
     "command": {

@@ -9,7 +9,7 @@ const { execFileSync, spawnSync } = require('child_process');
 
 const UXQ = path.join(__dirname, 'uxq.cjs');
 const JUDGE = path.join(__dirname, '..', 'judge');
-const { ROLES, SPECIALISTS, EVIDENCE_KINDS, REBASE, disagree, reviewerResult, groupFindings, joinPoints, validateSpecialist, validateUser, validateVerdict, numberedDecisions, loadRubric, spawnPrompt } = require('./uxq.cjs');
+const { ROLES, SPECIALISTS, EVIDENCE_KINDS, REBASE, disagree, reviewerResult, groupFindings, shownBy, inCommon, sameData, sameProblems, sides, joinPoints, validateSpecialist, validateUser, validateVerdict, numberedDecisions, loadRubric, spawnPrompt } = require('./uxq.cjs');
 const rubric = loadRubric();
 
 function uxq(args, { allowFail = false } = {}) {
@@ -836,6 +836,286 @@ test('what the capture measured worse than last time is reported before any revi
   put(fourth, 'pay-invoice', 'facts/01-open.phone.json', loose(0, 2));
   const counted = json(regress(fourth));
   assert.deepStrictEqual([counted.regressions.map(row), counted.fixed.map(row)], [[['01-open', 'phone', 'links that lead nowhere', 0, 2]], [['01-open', 'phone', 'text that was never filled in', 1, 0]]]);
+  fs.rmSync(t.root, { recursive: true, force: true });
+});
+
+test('the capture comparison also lists a layout that shifted by itself and the screens that showed other data', () => {
+  const t = setup();
+  const motion = (shift) => ({ how_to_read: 'x', layout_shift: { unexpected: { count: shift ? 1 : 0, total: shift }, right_after_input: { count: 0, total: 0 } }, with_reduced_motion: { elements_that_can_still_move: { count: 0, examples: [] } } });
+  // Thirty bills: sixty numbers on the page, and none of them in common with a page that starts elsewhere.
+  const page = (from, n = 30) => Array.from({ length: n }, (_, i) => `Bill ${from + i} for ${(from + i) * 3}.50`).join('\n');
+  const open = (date, shift, text) => {
+    const dir = json(uxq(['new-run', '--config', t.configFile, '--commit', `c${date}`, '--date', `2026-11-${date}`])).run_dir;
+    const ev = path.join(dir, 'evidence', 'pay-invoice');
+    fs.mkdirSync(path.join(ev, 'motion'), { recursive: true });
+    fs.writeFileSync(path.join(ev, 'motion', '01-open.phone.json'), JSON.stringify(motion(shift)));
+    fs.writeFileSync(path.join(ev, 'pages', '01-open.phone.txt'), text);
+    return dir;
+  };
+  const regress = (dir) => { const r = uxq(['regress', '--config', t.configFile, '--run', dir, '--unit', 'pay-invoice'], { allowFail: true }); return { status: r.status, ...json(r) }; };
+  const row = (x) => [x.step, x.size, x.what, x.before, x.after];
+
+  open('01', 0.02, page(1000));
+  // A shift that grew by less than 0.05 comes and goes by itself: not a rise. The same bills: the same data.
+  const small = regress(open('02', 0.06, page(1000)));
+  assert.deepStrictEqual([small.status, small.regressions, small.fixed, small.other_data], [0, [], [], []]);
+  // A panel that now jumps after it is drawn is a rise, before any reviewer is started. Other bills on
+  // the page are no rise, and are said: what the reviewers score next is not what they scored last time.
+  const jumped = regress(open('03', 0.38, page(5000)));
+  assert.strictEqual(jumped.status, 2);
+  assert.deepStrictEqual(jumped.regressions.map(row), [['01-open', 'phone', 'layout shift with no input', 0.06, 0.38]]);
+  assert.deepStrictEqual(jumped.other_data, [{ unit: 'pay-invoice', step: '01-open', size: 'phone', in_common: 0 }]);
+  assert.match(jumped.how_to_read, /"other_data" lists the screens whose two captures have under half of their numbers in common, counted against the capture that shows fewer/);
+  // Put right, it is listed as fixed. A page with a handful of numbers has too few to tell the data by.
+  const settled = regress(open('04', 0.01, page(9000, 5)));
+  assert.deepStrictEqual([settled.status, settled.regressions, settled.fixed.map(row), settled.other_data], [0, [], [['01-open', 'phone', 'layout shift with no input', 0.38, 0.01]], []]);
+  // A rise of 0.05 is a rise, also where the two numbers do not subtract to exactly that.
+  assert.deepStrictEqual(regress(open('05', 0.06, page(9000, 5))).regressions.map(row), [['01-open', 'phone', 'layout shift with no input', 0.01, 0.06]]);
+  fs.rmSync(t.root, { recursive: true, force: true });
+});
+
+test('what a screen showed is kept as a sample of its numbers; two captures show the same data when they have half of their numbers in common', () => {
+  const rows = (from, n) => Array.from({ length: n }, (_, i) => `row ${from + i}`).join(' ');
+  // Every word with a digit in it is a number here: an amount, a date, an account, a phone number. A
+  // single digit is not kept, and the product's own words are not.
+  const a = shownBy(`Total 1,250.00 due 2026-09-01 for ACC-7781; call 555-0100 or see page 2. ${rows(100, 30)}`);
+  assert.deepStrictEqual([a.numbers, a.sample.length], [34, 34 * 8]);
+  assert.strictEqual(inCommon(a, a), 1);
+  assert.strictEqual(inCommon(shownBy(rows(100, 30)), shownBy(rows(500, 30))), 0);
+  assert.strictEqual(inCommon(shownBy(rows(100, 30)), shownBy(rows(110, 30))), 0.67, 'twenty of thirty are on both');
+  assert.strictEqual(inCommon(shownBy(rows(100, 19)), shownBy(rows(100, 19))), null, 'under twenty numbers are too few to tell by');
+  // An amount keeps its thousands comma: 1,250.00 and 2,250.00 are two numbers, not 250.00 twice.
+  assert.strictEqual(shownBy('Paid 1,250.00, then 2,250.00, on 12 May.').numbers, 3);
+  // The share is counted against the capture that shows fewer. A fix that takes a column out of a table
+  // of the same data leaves every number that is still shown on both: the same data, not other data.
+  assert.strictEqual(inCommon(shownBy(rows(100, 90)), shownBy(rows(100, 30))), 1);
+  assert.strictEqual(inCommon(shownBy(rows(100, 30)), shownBy(rows(100, 90))), 1, 'and a column added');
+  assert.strictEqual(inCommon(shownBy(rows(1000, 148)), shownBy(rows(1000, 60))), 1);
+  // A long page keeps a sample of 512, drawn the same way from every capture. Two long pages are
+  // compared as far as both samples reach, and the share is an estimate from that part.
+  const long = shownBy(rows(1000, 600));
+  assert.deepStrictEqual([long.numbers, long.sample.length], [600, 512 * 8]);
+  const twoThirds = inCommon(long, shownBy(rows(1200, 600)));
+  assert.ok(Math.abs(twoThirds - 0.67) < 0.1, `400 of 600 are on both, estimated ${twoThirds}`);
+  assert.ok(inCommon(long, shownBy(rows(1010, 600))) > 0.9 && inCommon(long, shownBy(rows(5000, 600))) === 0);
+  // A short list cut out of a long page of the same data is the same data, never "other data": every
+  // number of it that the long page's sample reaches is on both.
+  for (const from of [1000, 1200, 1400, 1550]) assert.strictEqual(inCommon(long, shownBy(rows(from, 40))), 1, `40 of the 600, from ${from}`);
+  // Where one capture has many times the numbers of the other, the long one's sample reaches too few
+  // of the short one's numbers to tell by: not told, rather than told wrongly.
+  assert.strictEqual(inCommon(shownBy(rows(1000, 6000)), shownBy(rows(1000, 60))), null);
+  assert.strictEqual(inCommon(shownBy(rows(1000, 6000)), shownBy(rows(900000, 25))), null);
+  // A journey: the screens that can be told, how many showed other data, and the least alike.
+  const now = { '01-open.phone': shownBy(rows(100, 30)), '02-pay.phone': shownBy(rows(900, 30)), '03-focus.phone': shownBy('No numbers on this one.') };
+  const then = { '01-open.phone': shownBy(rows(100, 30)), '02-pay.phone': shownBy(rows(300, 30)) };
+  assert.deepStrictEqual(sameData(now, then), { screens: 2, other_data: 1, least: { step: '02-pay', size: 'phone', in_common: 0 }, which: [{ step: '02-pay', size: 'phone', in_common: 0 }] });
+  assert.deepStrictEqual(sameData(then, then), { screens: 2, other_data: 0, least: { step: '01-open', size: 'phone', in_common: 1 } });
+  assert.strictEqual(sameData(now, {}), null, 'nothing to compare with');
+});
+
+test('the problems of two runs are paired by the words their reports share; a report filed under no step may repeat one filed under any step', () => {
+  const report = (id, statement, over = {}) => ({ id, unit: 'pay', role: 'visual', judge: 1, severity: 'minor', criterion: 'V7', step: '02-pay', statement, ...over });
+  const problem = (...members) => ({ id: members[0].id, severity: members[0].severity, roles: [...new Set(members.map((m) => m.role))], step: members[0].step, label: members[0].statement, members });
+  const then = [
+    problem(report('t1', 'The map key covers two arrival fixes beside the airport.', { step: null })),
+    problem(report('t2', "The total reads '12 open' while the list below it shows 9 bills.", { role: 'content', criterion: 'C3', severity: 'major' })),
+    problem(report('t3', 'Only the first row of the bills table can be reached with the Tab key.', { role: 'accessibility', criterion: 'A9', step: '01-open', severity: 'major' }))
+  ];
+  const now = [
+    problem(report('n1', 'The open map key covers the selected route and the destination airport at both sizes.', { severity: 'major', step: '06-flight' })),
+    problem(report('n2', "The total reads '14 open' while the list below it shows 11 bills.", { role: 'content', criterion: 'C3' })),
+    problem(report('n3', 'The receipt does not say which card was charged.', { role: 'content', criterion: 'C4' }))
+  ];
+  const read = (r) => [r.both.map((x) => `${x.now.id}=${x.then.id}`), r.not_then.map((p) => p.id), r.not_now.map((p) => p.id)];
+  // The key over the map was filed under no step then and under a step now, over other things on the
+  // map: the same problem, more serious now. The count that disagrees is the same problem with other
+  // numbers in it. The receipt was not reported then, and the table rows are not reported now.
+  const paired = sameProblems(now, then);
+  assert.deepStrictEqual(read(paired), [['n1=t1', 'n2=t2'], ['n3'], ['t3']]);
+  assert.deepStrictEqual(paired.both.map((x) => [x.now.severity, x.then.severity]), [['major', 'minor'], ['minor', 'major']]);
+  // Filed under two different steps, the two reports of the key would need far more words in common.
+  const elsewhere = then.map((p) => (p.id === 't1' ? problem({ ...p.members[0], step: '04-airport' }) : p));
+  assert.deepStrictEqual(read(sameProblems(now, elsewhere))[0], ['n2=t2']);
+  // An earlier problem that no problem of this run chose is still reported now when a report of this
+  // run is like it: one report may take two earlier problems together.
+  const merged = [problem(report('n9', "The total reads '14 open' while the list below it shows 11 bills, and only the first row of the bills table can be reached with the Tab key.", { role: 'content', criterion: 'C3' }))];
+  const split = [then[1], problem(report('t3', 'Only the first row of the bills table can be reached with the Tab key.', { role: 'content', criterion: 'C3', severity: 'major' }))];
+  const two = sameProblems(merged, split);
+  assert.deepStrictEqual([two.both.map((x) => `${x.now.id}=${x.then.id}`).sort(), two.both.filter((x) => x.also).length, two.not_now], [['n9=t2', 'n9=t3'], 1, []]);
+  // Each pair says which two reports were measured, and read from this run's side the problem repeats
+  // the more serious of the two: a report that repeats a major and a lesser one repeats a major.
+  assert.ok(two.both.every((x) => x.by.now.id === 'n9' && x.by.then.id === x.then.id));
+  const chosen = two.both.find((x) => !x.also).then;
+  const leftOver = two.both.find((x) => x.also).then;
+  const graded = (p, severity) => problem({ ...p.members[0], severity });
+  // The earlier problem most like the report is only a polish note, and the major is the one left over.
+  const read2 = sides(sameProblems(merged, [graded(chosen, 'polish'), graded(leftOver, 'major')]).both);
+  assert.deepStrictEqual([read2.now.length, read2.now[0].then.severity, read2.now[0].thens.map((t) => t.severity), read2.then.map((x) => x.now.id)], [1, 'major', ['major', 'polish'], ['n9', 'n9']]);
+  // That second step is for an earlier major or blocker only. A lesser earlier problem that no problem
+  // of this run chose stays "reported then, not now": the count that shows what a round of fixes removed.
+  const left = sameProblems(merged, [graded(chosen, 'major'), graded(leftOver, 'minor')]);
+  assert.deepStrictEqual([left.both.map((x) => x.then.id), left.not_now.map((p) => p.id)], [[chosen.id], [leftOver.id]]);
+  // same-as.json: an issue of this run mapped to the earlier issue it repeats, to a list of them, or to
+  // null when it repeats nothing. A problem it names is paired as it says and with nothing else.
+  assert.deepStrictEqual(read(sameProblems(now, then, { n3: 't3', n1: null })), [['n2=t2', 'n3=t3'], ['n1'], ['t1']]);
+  assert.deepStrictEqual(read(sameProblems(now, then, { n3: ['t3', 't1'], n1: null })), [['n2=t2', 'n3=t3', 'n3=t1'], ['n1'], []]);
+  assert.strictEqual(sameProblems(now, then, { n1: null }).not_then.find((p) => p.id === 'n1').repeats_none, true);
+  // Two reports of one problem must not say opposite things.
+  const clash = spawnSync(process.execPath, ['-e', `const { sameProblems } = require(${JSON.stringify(UXQ)});
+    const r = (id) => ({ id, unit: 'pay', role: 'visual', judge: 1, severity: 'minor', criterion: 'V7', step: '02-pay', statement: 'The key covers the map.' });
+    sameProblems([{ id: 'a', severity: 'minor', roles: ['visual'], members: [r('a'), r('b')] }], [{ id: 't', severity: 'minor', roles: ['visual'], members: [r('t')] }], { a: null, b: 't' });`], { encoding: 'utf8' });
+  assert.notStrictEqual(clash.status, 0);
+  assert.match(clash.stderr, /same-as\.json: a and b are reports of one problem of this run, and one is mapped to null while the other is not/);
+});
+
+test('between two runs the scorecard says whether the data was the same, which problems were reported before, and what one reviewer to a role can show', () => {
+  const t = setup();
+  // One reviewer to a role and no control unit: a run that settles less than its name says.
+  fs.writeFileSync(t.configFile, JSON.stringify({ ...t.config, judges: 1, units: t.config.units.filter((u) => !u.control) }, null, 2));
+  const page = (from) => Array.from({ length: 30 }, (_, i) => `Bill ${from + i} for ${(from + i) * 3}.50`).join('\n');
+  const P = 'screens/02-pay.phone.png'; const O = 'screens/01-open.phone.png';
+  const [V, C, A, I] = ['visual', 'content', 'accessibility', 'interaction'].map((r) => rubric.roles[r].ids[1]);
+  const runOf = (date, pages, results) => {
+    const r = json(uxq(['new-run', '--config', t.configFile, '--commit', `c${date}`, '--date', `2026-10-${date}`]));
+    for (const [unit, files] of Object.entries(r.capture)) writeEvidence(path.join(r.run_dir, 'evidence', unit), files);
+    for (const [name, text] of Object.entries(pages)) fs.writeFileSync(path.join(r.run_dir, 'evidence', 'pay-invoice', 'pages', `${name}.txt`), text);
+    for (const b of json(uxq(['bundle', '--config', t.configFile, '--run', r.run_dir, '--tmp', t.tmp]))) {
+      const data = b.role === 'user' ? easy(2) : (b.unit === 'pay-invoice' && results[b.role]) || spec(95);
+      fs.writeFileSync(path.join(b.dir, 'judgment.json'), JSON.stringify(owed(data, b.role)));
+    }
+    uxq(['collect', '--config', t.configFile, '--run', r.run_dir]);
+    return { dir: r.run_dir, id: r.run_id, out: json(uxq(['score', '--config', t.configFile, '--run', r.run_dir])) };
+  };
+  const cardOf = (run) => JSON.parse(fs.readFileSync(path.join(run.dir, 'scorecard.json'), 'utf8'));
+  const mdOf = (run) => fs.readFileSync(path.join(run.dir, 'scorecard.md'), 'utf8');
+  const payOf = (card) => card.against.find((a) => a.unit === 'pay-invoice');
+  const majors = (list) => list.filter((p) => p.severity === 'major').map((p) => p.roles.join('+')).sort();
+
+  const first = runOf('01', { '01-open.phone': page(1000), '02-pay.phone': page(4000) }, {
+    visual: spec(60, [issue(V, 'major', 'The totals table hides the amount owed under the pinned footer bar.', P, { step: '02-pay' })]),
+    content: spec(80, [issue(C, 'minor', "The button that settles the bill says 'Proceed', which does not say what happens.", P, { step: '02-pay' })]),
+    accessibility: spec(60, [issue(A, 'major', 'The list of open bills cannot be reached with the Tab key.', O, { step: '01-open' })])
+  });
+  // Nothing earlier to compare with. One reviewer to a role is said on the scorecard and warned of.
+  assert.deepStrictEqual(first.out.against, []);
+  assert.ok(first.out.warnings.some((w) => /^one reviewer to a role \(pay-invoice, read-notice\): whether a second reviewer would agree is not measured/.test(w)));
+  assert.match(mdOf(first), /\*\*One reviewer to a role\.\*\* Each role's score for a journey is one reviewer's reading\. A reviewer who leaves a major issue standing counts 74 at most/);
+  assert.ok(!/## Compared with/.test(mdOf(first)));
+  assert.deepStrictEqual(Object.keys(cardOf(first).shown), ['pay-invoice'], 'what each screen showed is kept with the scorecard');
+
+  // The round after. Every reviewer is new. The bills on the first screen are other bills. The visual
+  // reviewer reports the hidden amount again, as a minor and under no step; the content reviewer reports
+  // the same button as a major; the interaction reviewer reports something nobody reported; and nobody
+  // reports the list that the keyboard could not reach.
+  const second = runOf('02', { '01-open.phone': page(7000), '02-pay.phone': page(4000) }, {
+    visual: spec(85, [issue(V, 'minor', 'The amount owed in the totals table is partly hidden under the pinned footer bar.', P)]),
+    content: spec(60, [issue(C, 'major', "The button that settles the bill says 'Proceed' and does not say what happens next.", P, { step: '02-pay' })]),
+    interaction: spec(60, [issue(I, 'major', 'Nothing confirms that the payment went through.', P, { step: '02-pay' })])
+  });
+  const pay = payOf(cardOf(second));
+  assert.deepStrictEqual([pay.run_id, pay.looked_back, pay.data], [first.id, 0, { screens: 2, other_data: 1, least: { step: '01-open', size: 'phone', in_common: 0 }, which: [{ step: '01-open', size: 'phone', in_common: 0 }] }]);
+  const pairOf = (role) => pay.problems.both.find((x) => (x.now.roles || []).includes(role));
+  assert.deepStrictEqual([pairOf('visual').now.severity, pairOf('visual').then.severity, pairOf('content').now.severity, pairOf('content').then.severity], ['minor', 'major', 'major', 'minor']);
+  assert.deepStrictEqual([majors(pay.problems.not_then), majors(pay.problems.not_now)], [['interaction'], ['accessibility']]);
+  assert.ok(second.out.warnings.some((w) => /^other data than in the run compared with \(pay-invoice: 1 of 2 screens\): the two captures of those screens have under half of their numbers in common/.test(w)));
+  assert.strictEqual(second.out.against.find((a) => a.unit === 'pay-invoice').screens_with_other_data, '1 of 2');
+  const md = mdOf(second);
+  assert.match(md, new RegExp(`## Compared with the run before\\n\\nThis run is compared with run \`${first.id}\`: the last comparable run scored before it\\.`));
+  assert.match(md, /\*\*The same data\?\*\* No\. On 1 of 2 screens the two runs have under half of their numbers in common \(least alike: `pay-invoice` `01-open` at `phone`, 0 %\)\./);
+  assert.match(md, /a problem not reported now is not proved gone, and a problem not reported then is not proved new/);
+  assert.match(md, /### Serious now \(2\)/);
+  // Each serious problem carries the id of its report, on both sides: that is what same-as.json names.
+  assert.match(md, /- \*\*major\*\*, Content, `pay-invoice`, `02-pay`, `pay-invoice\.content1\.i1`: The button that settles the bill says 'Proceed' and does not say what happens next\.\n {2}- Then \*\*minor\*\*, `pay-invoice\.content1\.i1`: The button that settles the bill says 'Proceed', which does not say what happens\./);
+  assert.match(md, new RegExp(`- \\*\\*major\\*\\*, Interaction, \`pay-invoice\`, \`02-pay\`, \`pay-invoice\\.interaction1\\.i1\`: Nothing confirms that the payment went through\\.\\n {2}- Not reported in run \`${first.id}\`\\.`));
+  assert.match(md, /### Serious then, not serious now \(2\)/);
+  assert.match(md, /- \*\*major\*\* then, Visual design, `pay-invoice`, `02-pay`, `pay-invoice\.visual1\.i1`: The totals table hides the amount owed under the pinned footer bar\.\n {2}- Now \*\*minor\*\*, `pay-invoice\.visual1\.i1`: The amount owed in the totals table is partly hidden under the pinned footer bar\./);
+  assert.match(md, /- \*\*major\*\* then, Accessibility, `pay-invoice`, `01-open`, `pay-invoice\.accessibility1\.i1`: The list of open bills cannot be reached with the Tab key\.\n {2}- Not reported now\./);
+  // findings.md lists every pair, the least alike first, so that a wrong pair of minor problems can be seen too.
+  const findings = fs.readFileSync(path.join(second.dir, 'findings.md'), 'utf8');
+  assert.match(findings, /## Paired with the run before \(\d+\)/);
+  assert.match(findings, new RegExp(`- 0\\.\\d+: \`pay-invoice\\.content1\\.i1\` and \`pay-invoice\\.content1\\.i1\` of run \`${first.id}\` \\(major now, minor then\\)\\n {2}- Now: The button that settles the bill says 'Proceed' and does not say what happens next\\.\\n {2}- Then: The button that settles the bill says 'Proceed', which`));
+  // A change of under 25 points between two single reviewers is marked: two reviewers of the same
+  // screens may differ by that much and still count as agreeing. A change of 25 or more is not marked.
+  // Nor is the role's score for the application where two journeys made it: that is two reviewers' mean.
+  assert.match(md, /\| `pay-invoice` \|[^\n]*\| 60 -20\\\* \|/);
+  assert.match(md, /\| 85 \+25 \|/);
+  assert.match(md, /\| Content \| \*\*71\.7\*\* \| -13\.3 \|/);
+  assert.match(md, /\| Visual design \| \*\*85\*\* \| \+25 \|/);
+  assert.match(md, /\\\* One reviewer scored this role in both runs, and the change is under 25 points\. Two reviewers of the same screens may differ by that much and still count as agreeing\./);
+
+  // A third round, on the same bills as the second. The list that the keyboard cannot reach is reported
+  // again: the run before did not report it, the one before that did.
+  const third = runOf('03', { '01-open.phone': page(7000), '02-pay.phone': page(4000) }, {
+    accessibility: spec(60, [issue(A, 'major', 'The list of open bills is out of reach of the Tab key.', O, { step: '01-open' })])
+  });
+  assert.match(mdOf(third), /\*\*The same data\?\*\* Yes, as far as the numbers on the screens tell: on each of 2 screens the two runs have half or more of their numbers in common/);
+  assert.match(mdOf(third), new RegExp(`- \\*\\*major\\*\\*, Accessibility, \`pay-invoice\`, \`01-open\`, \`pay-invoice\\.accessibility1\\.i1\`: The list of open bills is out of reach of the Tab key\\.\\n {2}- Not reported in run \`${second.id}\`\\. Run \`${first.id}\` reported it as \\*\\*major\\*\\*: The list of open bills cannot be reached with the Tab key\\.`));
+  assert.strictEqual(payOf(cardOf(third)).looked_back, 1);
+  assert.ok(!third.out.warnings.some((w) => /other data/.test(w)));
+
+  // A pairing is corrected in same-as.json and the run scored again. The second run is still compared
+  // with the first: a run scored after it is not its "before".
+  const rescore = () => uxq(['score', '--config', t.configFile, '--run', second.dir, '--rescore', '--no-ledger'], { allowFail: true });
+  const said = (map) => fs.writeFileSync(path.join(second.dir, 'same-as.json'), JSON.stringify(map));
+  said({ 'pay-invoice.content1.i1': null, 'pay-invoice.interaction1.i1': 'pay-invoice.accessibility1.i1' });
+  const again = json(rescore());
+  assert.strictEqual(again.previous.run_id, first.id);
+  const corrected = payOf(cardOf(second));
+  assert.deepStrictEqual([majors(corrected.problems.not_then), majors(corrected.problems.not_now)], [['content'], []]);
+  assert.deepStrictEqual(corrected.problems.both.filter((x) => x.alike === null).map((x) => [x.now.id, x.then.id]), [['pay-invoice.interaction1.i1', 'pay-invoice.accessibility1.i1']]);
+  assert.match(mdOf(second), /does not say what happens next\.\n {2}- Not reported in run `[^`]+`\. `same-as\.json` says that it repeats nothing reported before\./);
+  // A list: one report of this run repeats two earlier problems.
+  said({ 'pay-invoice.interaction1.i1': ['pay-invoice.accessibility1.i1', 'pay-invoice.visual1.i1'] });
+  rescore();
+  assert.deepStrictEqual(payOf(cardOf(second)).problems.both.filter((x) => x.alike === null).map((x) => x.then.id), ['pay-invoice.accessibility1.i1', 'pay-invoice.visual1.i1']);
+  // It names issues of this run and of the run compared with, and nothing else.
+  said({ 'pay-invoice.content9.i9': null });
+  assert.match(rescore().stderr, /same-as\.json: pay-invoice\.content9\.i9 is no issue of this run/);
+  said({ 'pay-invoice.content1.i1': 'pay-invoice.visual9.i9' });
+  assert.match(rescore().stderr, new RegExp(`same-as\\.json: pay-invoice\\.content1\\.i1 is mapped to pay-invoice\\.visual9\\.i9, which is no issue of this journey in run ${first.id}`));
+  // Not an object, not JSON, a value that is no id: refused with what is wrong, not with a stack trace.
+  for (const [text, message] of [['[]', /same-as\.json must be an object/], ['{ "pay', /same-as\.json is not valid JSON/], ['{ "pay-invoice.content1.i1": 5 }', /pay-invoice\.content1\.i1 must be mapped to an issue id of the earlier run, to a list of them, or to null/], ['{ "pay-invoice.content1.i1": [] }', /must be mapped to/]]) {
+    fs.writeFileSync(path.join(second.dir, 'same-as.json'), text);
+    const refused = rescore();
+    assert.notStrictEqual(refused.status, 0);
+    assert.match(refused.stderr, message);
+    assert.ok(!/at .*uxq\.cjs/.test(refused.stderr), 'no stack trace');
+  }
+  fs.rmSync(path.join(second.dir, 'same-as.json'));
+  // null also ends the look further back: the third run's list is no longer said to repeat the first run's.
+  fs.writeFileSync(path.join(third.dir, 'same-as.json'), JSON.stringify({ 'pay-invoice.accessibility1.i1': null }));
+  uxq(['score', '--config', t.configFile, '--run', third.dir, '--rescore', '--no-ledger']);
+  assert.match(mdOf(third), /The list of open bills is out of reach of the Tab key\.\n {2}- Not reported in run `[^`]+`\. `same-as\.json` says that it repeats nothing reported before\./);
+  fs.rmSync(path.join(third.dir, 'same-as.json'));
+
+  // The first run is corrected after the others were scored (a second look arrived late): its new line
+  // is the last in the ledger. The second run is compared with the first run as corrected. The third is
+  // still compared with the second: the run scored before it, not the run whose line was written last.
+  const ledgerFile = path.join(t.home, 'ledger.jsonl');
+  const firstLine = fs.readFileSync(ledgerFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).find((e) => e.run_id === first.id);
+  fs.appendFileSync(ledgerFile, `${JSON.stringify({ ...firstLine, overall_score: 99, rescore: true })}\n`);
+  assert.deepStrictEqual(json(rescore()).previous, { run_id: first.id, overall_score: 99 });
+  assert.strictEqual(json(uxq(['score', '--config', t.configFile, '--run', third.dir, '--rescore', '--no-ledger'])).previous.run_id, second.id);
+
+  // The evidence is not kept under version control. Scored again without it, a run keeps the samples
+  // its scorecard already holds, so that the next run can still be compared with it.
+  // That holds screen by screen: one page gone, then all of them.
+  const shownBefore = cardOf(second).shown;
+  assert.deepStrictEqual(Object.keys(shownBefore['pay-invoice']), ['01-open.phone', '02-pay.phone']);
+  fs.rmSync(path.join(second.dir, 'evidence', 'pay-invoice', 'pages', '02-pay.phone.txt'));
+  rescore();
+  assert.deepStrictEqual(cardOf(second).shown, shownBefore);
+  fs.rmSync(path.join(second.dir, 'evidence'), { recursive: true, force: true });
+  rescore();
+  assert.deepStrictEqual(cardOf(second).shown, shownBefore);
+
+  // A damaged scorecard of the earlier run does not stop this run from being scored. The journey is not
+  // compared, and the scorecard says why.
+  fs.writeFileSync(path.join(first.dir, 'scorecard.json'), '{ "run_id": ');
+  const alone = rescore();
+  assert.strictEqual(alone.status, 0);
+  assert.strictEqual(json(alone).against.find((a) => a.unit === 'pay-invoice').not_compared, `the scorecard.json of run ${first.id} cannot be read`);
+  assert.match(mdOf(second), new RegExp(`\`pay-invoice\` was not compared: the scorecard\\.json of run ${first.id} cannot be read\\.`));
   fs.rmSync(t.root, { recursive: true, force: true });
 });
 

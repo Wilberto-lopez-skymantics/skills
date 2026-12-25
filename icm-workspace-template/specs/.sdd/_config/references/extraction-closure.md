@@ -70,7 +70,7 @@ Audit the domain model against these variance vectors:
 ### 4. Policy vs. Mechanics Separation Protocol
 Prevent user interview fatigue while enforcing rigor:
 - **Domain & Business Policy (Human Authority):** Business rules, permissions, pricing, legal boundaries, workflow triggers, domain entities.
-  - Rule: AI ⊥ guess | assume. ! ask user directly (one question per message, batched to the end of the round, asked at a demo).
+  - Rule: AI ⊥ guess | assume. ! ask user directly (one question per message, batched to the end of the round, asked at a demo; in writing where they ask for it: `../decision-log-template.md` §Answers in writing).
 - **Technical Plumbing & Mechanics (pinned by the Equivalence Profile):** Pagination, id formats, HTTP status mappings, error envelope, retry backoff, date serialization — already decided in `systems-standards.md`.
   - Rule: ⊥ ask the user about plumbing. Only when a business requirement conflicts with a profile rule, explain the conflict in 1 sentence and ask whether to override it (→ DECISION_LOG + `manifest.json#profileOverrides`).
 

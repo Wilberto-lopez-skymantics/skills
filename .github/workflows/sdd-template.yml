@@ -12,16 +12,23 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
+        # windows-latest checks out with CRLF line endings and uses backslash paths:
+        # the tools and their tests must not depend on either.
+        os: [ubuntu-latest, windows-latest]
         node: [18, 20, 22]
+    defaults:
+      run:
+        shell: bash # the test glob and `diff` below need a POSIX shell on Windows too
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
-      - name: Pipeline state tests (gates, order, slice cap, cadence)
+      - name: Template tests (pipeline state; the profile-case generator; the spec-only author's folder; what a prediction stands on; the recorder; the list of what no case would notice; the two approvals; the mechanical pass of Stage 03; the proof build; the comparison of a build with the captured screen states; the freeze preview; the time per stage; the facts for deciding on a proof build; the probes about credentials; the answers given in writing; the oracle against its reference build and broken variants; the upgrade of a project laid out as each released version left it; the warning for a file of the frozen folders that nothing reads)
         run: node --test icm-workspace-template/tests/*.test.cjs
       - name: Reference example still passes sdd.cjs check
         run: node icm-workspace-template/specs/.sdd/scripts/sdd.cjs check --root icm-workspace-template/specs/.sdd/_config/examples/notes-service

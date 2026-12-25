@@ -17,3 +17,4 @@ Working file, never frozen. Every triaged Red Team finding of the current iterat
 - **Ruling**: where the spec now pins it (section + contract + DECnnn), or why it was rejected (already pinned: cite where).
 - **Status**: `fixed` | `rejected` (not a fork, or already pinned) | `advisory` (backlog; never blocks) | `gap` (moved to `specs/GAPS.md`; cite the G-nnn in the Ruling cell) | `open` (only while a round is in progress).
 - Severity is the blocking/advisory classification, never the critic's own ranking.
+- A later pass of Stage 03 whose rounds found nothing leaves one line under the table: `<date>, after <SCR-nnn | the slice>: round <n>, no finding`. The Stage 03 gate asks for a ledger that says something else than when the stage began; saving it again is no update.

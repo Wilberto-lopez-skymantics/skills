@@ -31,5 +31,5 @@ The Equivalence Profile (`systems-standards.md`) applies to every build, the pro
 ## Storage
 - The engine SPEC §10 declares (unset → PostgreSQL 16 for services, the browser's storage for client apps); real DDL you keep in the repo — Stage 03 lifts it into `schema.sql` | `storage.schema.json`.
 
-## Not now (Stage 03 finds and fixes these with the Fork Tester)
-HTTP-9 validation and precedence order, rate limits (§7), retry curves (§8), ENV-5/ENV-6 testability delays, exact error precedence between two applicable errors, idempotency fingerprint rules.
+## Not now (Stage 03 finds and fixes these)
+HTTP-9 validation and precedence order, rate limits (§7), retry curves (§8), ENV-5/ENV-6 testability delays, exact error precedence between two applicable errors, idempotency fingerprint rules. On an http project the tool finds most of them before a persona looks: the mechanical pass of Stage 03 (`oracle.cjs mechanical`) runs every case the contracts and the profile decide alone against this prototype, and each failure is fixed there. Rate limits, retry curves and what the pass lists as not generated stay with the Fork Tester.

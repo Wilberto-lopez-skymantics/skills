@@ -182,7 +182,7 @@ components:
       additionalProperties: false
       properties:
         title: { type: string, minLength: 1, maxLength: 100, example: Groceries }
-        body: { type: string, maxLength: 10000 }
+        body: { type: string, maxLength: 10000, default: '' }
     NotePatch:
       type: object
       additionalProperties: false

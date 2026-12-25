@@ -9,6 +9,20 @@
     "$schema": { "type": "string" },
     "suite": { "type": "string", "pattern": "^[a-z][a-z0-9_-]*$" },
     "description": { "type": "string" },
+    "generator": {
+      "description": "Written by a generator of the oracle tool (oracle.cjs gen-profile-cases): what wrote the file, and what it did not generate and why. sdd.cjs check compares the cases of such a file with what the same generator derives now.",
+      "type": "object",
+      "required": ["command", "version"],
+      "additionalProperties": false,
+      "properties": {
+        "command": { "type": "string" },
+        "version": { "type": "integer", "minimum": 1 },
+        "notGenerated": {
+          "type": "array",
+          "items": { "type": "object", "required": ["what", "why"], "additionalProperties": false, "properties": { "what": { "type": "string" }, "why": { "type": "string" } } }
+        }
+      }
+    },
     "cases": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/case" } }
   },
   "$defs": {

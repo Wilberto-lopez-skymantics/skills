@@ -21,5 +21,6 @@ Working file, never frozen. One row per question the spec does not yet answer, p
 
 Rules:
 - A gap is closed by editing the spec, never by editing only this file.
+- A policy gap answered in writing (`sdd.cjs agenda --answers`, `decision-log-template.md` §Answers in writing) closes with the status its answer calls for: `agree` → `confirmed`, `other:` → `resolved`, `later` → `deferred`. The command reports any other as closed another way than the answer says, and Stage 04 does not finish on it.
 - Stage 04 refuses to finish while any row is `open`; the freeze summary lists every `deferred` row with its DECnnn.
 - Stage 07's handoff lists the `deferred` rows as candidates for the next slice; Stage 01 of the next iteration starts from them.
